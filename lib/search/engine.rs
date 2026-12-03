@@ -1036,17 +1036,30 @@ impl<'a> Searcher<'a> {
                 }
             }
 
+            let correction = correction.abs();
+            let gamma = *Params::lmr_corrplexity_model(0);
+            let delta = *Params::lmr_corrplexity_model(1);
+            let corrplexity = correction * correction.mul_add(gamma, delta).sigmoid();
+            lmr = Params::lmr_corrplexity(0).mul_add(corrplexity, lmr);
+
             let ctx = MoveContext::new(&PositionContext::new(pos), pos, m);
             let butterfly = self.local.histories.butterfly.get(ctx);
-            let counter = match pos.ply().get() {
-                1.. => self.stack.continuation(1).filter(|_| ctx.is_quiet).get(ctx),
-                ..1 => 0.0,
-            };
+            lmr = Params::lmr_butterfly(0).mul_add(butterfly, lmr);
+
+            let is_quiet = ctx.is_quiet;
+            if is_quiet && pos.ply() > 0 {
+                let counter = self.stack.continuation(1).get(ctx);
+                lmr = Params::lmr_counter(0).mul_add(counter, lmr);
+            }
+
+            if is_quiet && pos.ply() > 1 {
+                let followup = self.stack.continuation(2).get(ctx);
+                lmr = Params::lmr_followup(0).mul_add(followup, lmr);
+            }
 
             let mut next = self.next(Some(m));
             let gives_check = next.stack.pos.is_check();
             let raised_alpha = tail >= alpha;
-            let is_quiet = ctx.is_quiet;
 
             lmr += convolve([
                 (1.0, Params::lmr_not_root(..)),
@@ -1064,15 +1077,6 @@ impl<'a> Searcher<'a> {
                 (gives_check.cast(), Params::lmr_gives_check(..)),
                 (raised_alpha.cast(), Params::lmr_raised_alpha(..)),
             ]);
-
-            let correction = correction.abs();
-            let gamma = *Params::lmr_corrplexity_model(0);
-            let delta = *Params::lmr_corrplexity_model(1);
-            let corrplexity = correction * correction.mul_add(gamma, delta).sigmoid();
-
-            lmr = Params::lmr_corrplexity(0).mul_add(corrplexity, lmr);
-            lmr = Params::lmr_butterfly(0).mul_add(butterfly, lmr);
-            lmr = Params::lmr_counter(0).mul_add(counter, lmr);
 
             let next_depth = (depth - 1.0).max(0.0);
             let lmr = Params::lmr_extension(0).max(lmr).min(next_depth);
@@ -1161,16 +1165,25 @@ impl<'a> Searcher<'a> {
                 s => s.max(alpha),
             };
 
-            let pos = &self.stack.pos;
-            let ctx = MoveContext::new(&PositionContext::new(pos), pos, m);
-            let butterfly = self.local.histories.butterfly.get(ctx);
             self.stack.attention = self.ctrl.attention(m);
 
-            let mut next = self.next(Some(m));
+            let pos = &self.stack.pos;
             let mut lmr = Self::lmr(depth, index.cast());
+
+            let correction = correction.abs();
+            let gamma = *Params::lmr_corrplexity_model(0);
+            let delta = *Params::lmr_corrplexity_model(1);
+            let corrplexity = correction * correction.mul_add(gamma, delta).sigmoid();
+            lmr = Params::lmr_corrplexity(0).mul_add(corrplexity, lmr);
+
+            let ctx = MoveContext::new(&PositionContext::new(pos), pos, m);
+            let butterfly = self.local.histories.butterfly.get(ctx);
+            lmr = Params::lmr_butterfly(0).mul_add(butterfly, lmr);
+
+            let mut next = self.next(Some(m));
             let gives_check = next.stack.pos.is_check();
             let raised_alpha = tail >= alpha;
-            let is_quiet = m.is_quiet();
+            let is_quiet = ctx.is_quiet;
 
             lmr += convolve([
                 (1.0, Params::lmr_is_root(..)),
@@ -1180,14 +1193,6 @@ impl<'a> Searcher<'a> {
                 (gives_check.cast(), Params::lmr_gives_check(..)),
                 (raised_alpha.cast(), Params::lmr_raised_alpha(..)),
             ]);
-
-            let correction = correction.abs();
-            let gamma = *Params::lmr_corrplexity_model(0);
-            let delta = *Params::lmr_corrplexity_model(1);
-            let corrplexity = correction * correction.mul_add(gamma, delta).sigmoid();
-
-            lmr = Params::lmr_corrplexity(0).mul_add(corrplexity, lmr);
-            lmr = Params::lmr_butterfly(0).mul_add(butterfly, lmr);
 
             let next_depth = (depth - 1.0).max(0.0);
             let lmr = lmr.max(0.0).min(next_depth);

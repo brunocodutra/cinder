@@ -2,7 +2,7 @@
 <div align="center">
     <img src="logo.svg" width="250px" alt="Cinder"/>
     <h2>• C I N D E R •</h2>
-    <a href="https://cope-chess.live/engines/cinder"><img src="https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fr.jina.ai%2Fhttps%3A%2F%2Fcope-chess.live%2Fengines%2Fcinder&amp;search=%5C%2A%5C%2A%28%5B%5Cd%2C%5D%2B%29%5C%2A%5C%2ACurrent+Elo%5Cs%2A%5C%2A%5C%2A%23%28%5Cd%2B%29%5C%2A%5C%2Aof&amp;replace=%23%242+%C2%B7+%241&amp;label=COPE&amp;labelColor=2d63bf&amp;color=ffcc33&amp;cacheSeconds=3600" alt="Cinder on COPE Chess"></a>
+    <a href="https://cope-chess.live/engines/cinder"><img src="https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fr.jina.ai%2Fhttps%3A%2F%2Fcope-chess.live%2Fratings%2Ftop-class-global-blitz&amp;search=%5C%7C%5Cs%2A%28%5Cd%2B%29%5Cs%2A%5C%7C%5Cs%2A%5C%5BCinder%5B%5E%7C%5D%2A%5C%7C%5Cs%2A%28%5B%5Cd%2C%5D%2B%29%5Cs%2A%5C%7C&amp;replace=%23%241+%C2%B7+%242&amp;label=COPE&amp;labelColor=2d63bf&amp;color=ffcc33&amp;cacheSeconds=3600" alt="Cinder on COPE Chess"></a>
 </div>
 
 ### Playing Strength

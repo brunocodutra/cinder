@@ -311,6 +311,7 @@ params! {
     lmr_corrplexity: [-0.004],
     lmr_butterfly: [-0.87951344],
     lmr_counter: [-1.0829387],
+    lmr_followup: [-0.5],
     lmr_extension: [-0.7596345],
     lmr_threshold: [0.38200438],
     move_rating_is_killer: [51.01637],

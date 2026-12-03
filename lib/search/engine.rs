@@ -192,7 +192,7 @@ impl MovePicker {
         for (&m, r) in self.assume().unrated_with_head(head) {
             let mut rating = 0.0;
 
-            let ctx = MoveContext::new(&ctx, pos, m);
+            let ctx = MoveContext::new_with(&ctx, pos, m);
             let history = searcher.local.histories.attacker.get(ctx);
             rating = Params::move_rating_history(0).mul_add(history, rating);
             let history = searcher.local.histories.defender.get(ctx);
@@ -298,45 +298,18 @@ impl<'a> Searcher<'a> {
 
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    fn evaluate(&mut self, correction: f32) -> Value {
-        let zobrist = self.stack.pos.zobrists().hash;
-        let value = self.shared.vt.load(zobrist).unwrap_or_else(|| {
-            let value = self.stack.pos.evaluate().saturate();
-            self.shared.vt.store(zobrist, value);
-            value
-        });
-
-        let pos = &self.stack.pos;
-        let piece_counts = f32x8::from_array(array::from_fn(|i| match i.convert() {
-            Some(r) => pos.by_role(r).count().cast(),
-            None => 0.0,
-        }));
-
-        let piece_values = f32x8::load_or_default(Params::piece_values_scaling(..));
-        let material = piece_counts.mul(piece_values).reduce_sum() / self.shared.starting_material;
-
-        let halfmoves = pos.halfmove().cast::<f32>() / Halfmove::MAX.cast::<f32>();
-        let mut scale = halfmoves.lerp(*Params::halfmove_scaling(0), *Params::halfmove_scaling(1));
-        scale *= material.lerp(*Params::material_scaling(0), *Params::material_scaling(1));
-        scale.mul_add(value.cast(), correction).saturate()
-    }
-
-    #[inline(always)]
-    #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
     fn update_history(&mut self, depth: f32, best: Move, moves: &RatedMoves) {
-        let bonus = Params::history_bonus(0)
-            .mul_add(depth, *Params::history_bonus(1))
-            .min(*Params::history_bonus(2));
-
-        let malus = Params::history_malus(0)
-            .mul_add(depth, *Params::history_malus(1))
-            .max(*Params::history_malus(2));
-
         let pos = &self.stack.pos;
-        let ctx = PositionContext::new(pos);
+        let best_ctx = MoveContext::new(pos, best);
         let continuations = pos.ply().cast::<usize>().min(2);
 
-        let best_ctx = MoveContext::new(&ctx, pos, best);
+        let gamma = *Params::history_bonus(0);
+        let delta = *Params::history_bonus(1);
+        let bonus = depth.mul_add(gamma, delta).clip(
+            *Params::history_bonus_limits(0),
+            *Params::history_bonus_limits(1),
+        );
+
         self.local.histories.attacker.update(best_ctx, bonus);
         self.local.histories.defender.update(best_ctx, bonus);
         self.local.histories.butterfly.update(best_ctx, bonus);
@@ -347,15 +320,32 @@ impl<'a> Searcher<'a> {
             }
         }
 
-        for m in moves.iter().take_while(|m| **m != best) {
-            let ctx = MoveContext::new(&ctx, pos, *m);
-            self.local.histories.attacker.update(ctx, malus);
-            self.local.histories.defender.update(ctx, malus);
-            self.local.histories.butterfly.update(ctx, malus);
+        let gamma = *Params::history_malus(0);
+        let delta = *Params::history_malus(1);
+        let malus = depth.mul_add(gamma, delta).clip(
+            *Params::history_malus_limits(0),
+            *Params::history_malus_limits(1),
+        );
 
-            if best_ctx.is_quiet && ctx.is_quiet {
-                for i in 0..continuations {
-                    self.stack.continuation(i + 1).update(ctx, malus);
+        let mut decay = 1.0;
+        for m in moves.iter().take_while(|m| **m != best) {
+            let ctx = MoveContext::new_with(&best_ctx, pos, *m);
+
+            if !ctx.is_quiet {
+                self.local.histories.attacker.update(ctx, malus);
+                self.local.histories.defender.update(ctx, malus);
+                self.local.histories.butterfly.update(ctx, malus);
+            } else {
+                let decayed_malus = malus / decay;
+                decay += Params::history_malus_decay(0);
+                self.local.histories.attacker.update(ctx, decayed_malus);
+                self.local.histories.defender.update(ctx, decayed_malus);
+                self.local.histories.butterfly.update(ctx, decayed_malus);
+
+                if best_ctx.is_quiet {
+                    for i in 0..continuations {
+                        self.stack.continuation(i + 1).update(ctx, decayed_malus);
+                    }
                 }
             }
         }
@@ -435,6 +425,31 @@ impl<'a> Searcher<'a> {
         }
 
         correction
+    }
+
+    #[inline(always)]
+    #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
+    fn evaluate(&mut self, correction: f32) -> Value {
+        let zobrist = self.stack.pos.zobrists().hash;
+        let value = self.shared.vt.load(zobrist).unwrap_or_else(|| {
+            let value = self.stack.pos.evaluate().saturate();
+            self.shared.vt.store(zobrist, value);
+            value
+        });
+
+        let pos = &self.stack.pos;
+        let piece_counts = f32x8::from_array(array::from_fn(|i| match i.convert() {
+            Some(r) => pos.by_role(r).count().cast(),
+            None => 0.0,
+        }));
+
+        let piece_values = f32x8::load_or_default(Params::piece_values_scaling(..));
+        let material = piece_counts.mul(piece_values).reduce_sum() / self.shared.starting_material;
+
+        let halfmoves = pos.halfmove().cast::<f32>() / Halfmove::MAX.cast::<f32>();
+        let mut scale = halfmoves.lerp(*Params::halfmove_scaling(0), *Params::halfmove_scaling(1));
+        scale *= material.lerp(*Params::material_scaling(0), *Params::material_scaling(1));
+        scale.mul_add(value.cast(), correction).saturate()
     }
 
     #[inline(always)]
@@ -1042,7 +1057,7 @@ impl<'a> Searcher<'a> {
             let corrplexity = correction * correction.mul_add(gamma, delta).sigmoid();
             lmr = Params::lmr_corrplexity(0).mul_add(corrplexity, lmr);
 
-            let ctx = MoveContext::new(&PositionContext::new(pos), pos, m);
+            let ctx = MoveContext::new(pos, m);
             let butterfly = self.local.histories.butterfly.get(ctx);
             lmr = Params::lmr_butterfly(0).mul_add(butterfly, lmr);
 
@@ -1176,7 +1191,7 @@ impl<'a> Searcher<'a> {
             let corrplexity = correction * correction.mul_add(gamma, delta).sigmoid();
             lmr = Params::lmr_corrplexity(0).mul_add(corrplexity, lmr);
 
-            let ctx = MoveContext::new(&PositionContext::new(pos), pos, m);
+            let ctx = MoveContext::new(pos, m);
             let butterfly = self.local.histories.butterfly.get(ctx);
             lmr = Params::lmr_butterfly(0).mul_add(butterfly, lmr);
 

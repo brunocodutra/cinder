@@ -2,7 +2,7 @@ use crate::chess::{Butterfly, Color, Move, Piece, PieceTo, Position, Square};
 use crate::search::{Graviton, Stat, Statistics};
 use crate::util::Assume;
 use bytemuck::{Zeroable, zeroed};
-use derive_more::with_trait::Debug;
+use derive_more::with_trait::{Debug, Deref};
 
 /// Context about a [`Position`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -30,17 +30,14 @@ impl PositionContext {
 }
 
 /// Context about a [`Move`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[expect(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deref)]
 pub struct MoveContext {
-    pub turn: Color,
+    #[deref]
+    pos: PositionContext,
     pub piece: Piece,
     pub whence: Square,
     pub whither: Square,
     pub is_quiet: bool,
-    pub is_check: bool,
-    pub our_king: Square,
-    pub their_king: Square,
     pub whence_attacked: bool,
     pub whither_attacked: bool,
 }
@@ -48,18 +45,21 @@ pub struct MoveContext {
 impl MoveContext {
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    pub fn new(ctx: &PositionContext, pos: &Position, m: Move) -> Self {
+    pub fn new(pos: &Position, m: Move) -> Self {
+        Self::new_with(&PositionContext::new(pos), pos, m)
+    }
+
+    #[inline(always)]
+    #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
+    pub fn new_with(ctx: &PositionContext, pos: &Position, m: Move) -> Self {
         let (wc, wt) = (m.whence(), m.whither());
 
         MoveContext {
-            turn: ctx.turn,
+            pos: *ctx,
             piece: pos[wc].piece().assume(),
             whence: wc,
             whither: wt,
             is_quiet: m.is_quiet(),
-            is_check: ctx.is_check,
-            our_king: ctx.our_king,
-            their_king: ctx.their_king,
             whence_attacked: !pos.attackers(wc).is_empty(),
             whither_attacked: !pos.attackers(wt).is_empty(),
         }

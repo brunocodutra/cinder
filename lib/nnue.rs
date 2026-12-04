@@ -48,14 +48,15 @@ const unsafe fn copy_bytes<T>(dst: &mut T, src: &[u8]) -> usize {
     len
 }
 
-static NNUE: Nnue = Nnue::new();
-
 /// An Efficiently Updatable Neural Network.
 #[derive(Debug, Zeroable)]
+#[cfg_attr(target_os = "linux", repr(align(2097152)))]
 pub struct Nnue {
     transformer: Transformer,
     nn: [L12<L23<L3o>>; Phase::LEN],
 }
+
+static NNUE: Nnue = Nnue::new();
 
 const impl Nnue {
     fn new() -> Self {
@@ -93,6 +94,29 @@ const impl Nnue {
     #[inline(always)]
     pub fn nn(phase: Phase) -> &'static L12<L23<L3o>> {
         &NNUE.nn[phase]
+    }
+}
+
+impl Nnue {
+    /// Advises the operating system where possible to back the NNUE with huge pages.
+    pub fn advise() {
+        #[cfg(target_os = "linux")]
+        unsafe {
+            let len = size_of::<Nnue>();
+            let addr = &raw const NNUE;
+            libc::madvise(addr as *mut _, len, libc::MADV_HUGEPAGE);
+        }
+    }
+
+    /// Populates the NNUE into huge pages.
+    pub fn populate() {
+        #[cfg(target_os = "linux")]
+        unsafe {
+            let len = size_of::<Nnue>();
+            let addr = &raw const NNUE;
+            libc::madvise(addr as *mut _, len, libc::MADV_POPULATE_READ);
+            libc::madvise(addr as *mut _, len, 25); // MADV_COLLAPSE
+        }
     }
 }
 

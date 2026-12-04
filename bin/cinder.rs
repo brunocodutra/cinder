@@ -3,7 +3,7 @@
 use anyhow::Error as Failure;
 use cinder::uci::{Outbound, Uci, UciParser};
 use cinder::util::thread::{self, Handle};
-use cinder::warn;
+use cinder::{nnue::Nnue, warn};
 use clap::Parser;
 use futures::{channel::mpsc::unbounded, executor::block_on, sink::unfold as sink};
 use std::future::ready;
@@ -53,6 +53,7 @@ fn main() -> Result<(), Failure> {
     });
 
     let handle: Handle<Result<(), Failure>> = thread::spawn(move || {
+        Nnue::advise();
         let mut stdout = stdout().lock();
         let output = sink((), move |_, o: Outbound| ready(writeln!(stdout, "{o}")));
         Ok(block_on(Uci::new(input, output).run())?)

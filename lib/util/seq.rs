@@ -214,12 +214,14 @@ const impl<T, M: [const] Memory<T, Capacity = ConstCapacity>> Seq<T, M> {
         T: [const] Destruct,
         F: [const] Destruct + [const] FnMut(&T) -> bool,
     {
+        let mut i = 0;
         let mut len = 0;
-        for i in 0..self.len() {
+        while i < self.len() {
             if f(&self[i]) {
                 self.swap(len, i);
                 len += 1;
             }
+            i += 1;
         }
 
         self.truncate(len);

@@ -283,7 +283,9 @@ impl TIFeature {
                     Role::King => None,
                 };
 
-                for semi in 0..2 {
+                let mut semi = 2;
+                while semi > 0 {
+                    semi -= 1;
                     let valid = semi == 0 || src.role() != dst.role();
                     table[src][dst][semi] = match (stride, valid) {
                         (Some(stride), true) => color + role + stride * indices[64],

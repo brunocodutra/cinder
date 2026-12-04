@@ -1578,6 +1578,10 @@ impl Engine {
 
             *local.get(idx).assume().get() = zeroed();
         });
+
+        self.shared.tt.collapse();
+        self.shared.vt.collapse();
+        self.local.collapse();
     }
 
     /// Initiates a [`Search`].

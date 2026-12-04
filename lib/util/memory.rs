@@ -231,10 +231,8 @@ impl<T> Memory<T> for HugePages<T> {
     fn zeroed(capacity: Self::Capacity) -> Self {
         const { assert!(align_of::<T>() <= THP) }
 
-        let size = (capacity * size_of::<T>() + THP - 1).next_multiple_of(THP);
-
         let mut mmap = MmapOptions::new()
-            .len(size)
+            .len(capacity * size_of::<T>() + THP - 1)
             .no_reserve_swap()
             .map_anon()
             .unwrap_or_else(|_| abort());
@@ -256,6 +254,21 @@ impl<T> Memory<T> for HugePages<T> {
     fn zeroed_in_place(&mut self, capacity: Self::Capacity) {
         unsafe { ptr::drop_in_place(self) }; // IMPORTANT: deallocate first
         unsafe { ptr::write(self, Self::zeroed(capacity)) };
+    }
+}
+
+impl<T> HugePages<T> {
+    #[inline(always)]
+    pub fn collapse(&self) {
+        #[cfg(target_os = "linux")]
+        unsafe {
+            let len = self.capacity * size_of::<T>();
+            if len > 0 {
+                let addr = self.ptr as *mut _;
+                libc::madvise(addr, len, libc::MADV_HUGEPAGE);
+                libc::madvise(addr, len, 25); // MADV_COLLAPSE
+            }
+        }
     }
 }
 

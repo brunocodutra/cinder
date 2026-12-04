@@ -264,7 +264,7 @@ impl<T> HugePages<T> {
         unsafe {
             let len = self.capacity * size_of::<T>();
             if len > 0 {
-                let addr = self.ptr as *mut _;
+                let addr = self.ptr.cast();
                 libc::madvise(addr, len, libc::MADV_HUGEPAGE);
                 libc::madvise(addr, len, 25); // MADV_COLLAPSE
             }

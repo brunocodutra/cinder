@@ -73,6 +73,10 @@ bullet_trainer = { git = "https://github.com/jw1912/bullet", package = "bullet-t
 # no_panic
 no-panic = { version = "0.1.36", default-features = false, optional = true }
 
+# linux
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { version = "0.2.191", default-features = false }
+
 # windows
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }

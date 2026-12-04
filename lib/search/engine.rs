@@ -1,5 +1,6 @@
+use crate::nnue::{Evaluator, Nnue};
 use crate::search::{ControlFlow::*, *};
-use crate::{chess::*, nnue::Evaluator, params::Params, simd::*, syzygy::Syzygy, util::*};
+use crate::{chess::*, params::Params, simd::*, syzygy::Syzygy, util::*};
 use bytemuck::{Zeroable, fill_zeroes, zeroed};
 use derive_more::with_trait::{Debug, Deref, DerefMut, Display, Error};
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
@@ -1579,6 +1580,7 @@ impl Engine {
             *local.get(idx).assume().get() = zeroed();
         });
 
+        Nnue::populate();
         self.shared.tt.collapse();
         self.shared.vt.collapse();
         self.local.collapse();

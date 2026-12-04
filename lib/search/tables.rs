@@ -40,6 +40,11 @@ impl TranspositionTable {
     }
 
     #[inline(always)]
+    pub fn collapse(&self) {
+        self.entries.collapse();
+    }
+
+    #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
     pub fn store(&self, zobrist: Zobrist, mut new: Transposition) {
         new.age = self.age.load(Relaxed);
@@ -163,6 +168,11 @@ impl ValueTable {
     #[inline(always)]
     pub fn resize(&mut self, size: HashSize) {
         self.entries.zeroed_in_place(vt_size(size).shr(3u32).cast());
+    }
+
+    #[inline(always)]
+    pub fn collapse(&self) {
+        self.entries.collapse();
     }
 
     #[inline(always)]

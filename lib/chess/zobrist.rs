@@ -15,21 +15,21 @@ pub struct ZobristNumbers {
     turn: u64,
 }
 
-/// Zobrist constants initialized using the [Wyrand] PRNG.
+/// Zobrist constants initialized using the [SplitMix64] PRNG.
 ///
-/// [Wyrand]: https://github.com/wangyi-fudan/wyhash
+/// [SplitMix64]: https://prng.di.unimi.it/splitmix64.c
 const ZOBRIST: Aligned<ZobristNumbers> = const {
     let mut zobrist: Aligned<ZobristNumbers> = zeroed();
-
     let numbers = zobrist.cast_mut::<[u64; size_of::<ZobristNumbers>() / size_of::<u64>()]>();
-    let mut state = 0x88C65730C3783F39u64;
+    let mut state = 0xD3E3EBD8177E5203u64;
 
     let mut i = 0;
     while i < numbers.len() {
-        state = state.wrapping_add(0xA0761D6478BD642F);
-        let hi_lo = Aligned((state as u128).wrapping_mul((state ^ 0xE7037ED1A0B428DB) as u128));
-        let [hi, lo] = hi_lo.cast_ref::<[u64; 2]>();
-        numbers[i] = hi ^ lo;
+        state = state.wrapping_add(0x9E3779B97F4A7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+        numbers[i] = z ^ (z >> 31);
         i += 1;
     }
 

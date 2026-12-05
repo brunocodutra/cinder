@@ -4,16 +4,19 @@ use crate::util::{Assume, Atomic, HugePages, Memory, Num, Prefetch, Vault};
 use bytemuck::zeroed;
 use derive_more::with_trait::{Debug, Deref, DerefMut};
 use std::sync::atomic::Ordering::Relaxed;
-use std::{cell::UnsafeCell, cmp::Ordering::Less, mem::MaybeUninit, ops::Shr, ptr, slice};
+use std::{cell::UnsafeCell, cmp::Ordering::Less, mem::MaybeUninit, ptr, slice};
 
 #[inline(always)]
 const fn tt_size(size: HashSize) -> usize {
-    size.get().max(1 << 18) - vt_size(size)
+    size.get() - vt_size(size)
 }
 
 #[inline(always)]
 const fn vt_size(size: HashSize) -> usize {
-    size.get().max(1 << 18).shr(4) // ~6.25%
+    const G: u128 = 5 << 30; // ~ 766mb * (tpm=45s)^0.5
+    let h = size.cast::<u128>();
+    let s = G * h / (2 * G + h);
+    s.saturate()
 }
 
 #[derive(Debug)]
@@ -27,16 +30,21 @@ impl TranspositionTable {
     const BUCKETS: usize = 4;
 
     #[inline(always)]
+    fn capacity(size: HashSize) -> usize {
+        tt_size(size) / size_of::<u64>()
+    }
+
+    #[inline(always)]
     pub fn new(size: HashSize) -> Self {
         Self {
-            entries: HugePages::zeroed(tt_size(size).shr(3u32).cast()),
+            entries: HugePages::zeroed(Self::capacity(size)),
             age: zeroed(),
         }
     }
 
     #[inline(always)]
     pub fn resize(&mut self, size: HashSize) {
-        self.entries.zeroed_in_place(tt_size(size).shr(3u32).cast());
+        self.entries.zeroed_in_place(Self::capacity(size));
     }
 
     #[inline(always)]
@@ -158,16 +166,23 @@ pub struct ValueTable {
 }
 
 impl ValueTable {
+    const BASELINE: usize = 8 << 20;
+
+    #[inline(always)]
+    fn capacity(size: HashSize) -> usize {
+        (vt_size(size) + Self::BASELINE) / size_of::<u32>()
+    }
+
     #[inline(always)]
     pub fn new(size: HashSize) -> Self {
         Self {
-            entries: HugePages::zeroed(vt_size(size).shr(3u32).cast()),
+            entries: HugePages::zeroed(Self::capacity(size)),
         }
     }
 
     #[inline(always)]
     pub fn resize(&mut self, size: HashSize) {
-        self.entries.zeroed_in_place(vt_size(size).shr(3u32).cast());
+        self.entries.zeroed_in_place(Self::capacity(size));
     }
 
     #[inline(always)]
@@ -221,7 +236,7 @@ mod tests {
     #[proptest]
     #[cfg_attr(miri, ignore)]
     fn hash_size_is_split_between_tables(s: HashSize) {
-        assert!(s.get().max(1 << 18) >= tt_size(s) + vt_size(s));
+        assert!(s.get() >= tt_size(s) + vt_size(s));
     }
 
     #[proptest]
@@ -363,7 +378,7 @@ mod tests {
     #[proptest]
     #[cfg_attr(miri, ignore)]
     fn vt_allocates_up_to_vt_size(s: HashSize) {
-        assert!(vt_size(s) >= ValueTable::new(s).len() * size_of::<u32>());
+        assert!(vt_size(s) + ValueTable::BASELINE >= ValueTable::new(s).len() * size_of::<u32>());
     }
 
     #[proptest]
@@ -371,7 +386,7 @@ mod tests {
     fn vt_resizes_up_to_vt_size(s: HashSize, t: HashSize) {
         let mut vt = ValueTable::new(s);
         vt.resize(t);
-        assert!(vt_size(t) >= vt.len() * size_of::<u32>());
+        assert!(vt_size(t) + ValueTable::BASELINE >= vt.len() * size_of::<u32>());
     }
 
     #[proptest]

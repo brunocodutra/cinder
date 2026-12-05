@@ -773,7 +773,13 @@ impl<'a> Searcher<'a> {
                     return Ok(tpos.transpose(ply).truncate());
                 }
 
-                (lower, upper)
+                if !IS_PV {
+                    (Score::lower(), Score::upper())
+                } else if lower.is_winning() {
+                    (lower, Score::upper())
+                } else {
+                    (Score::lower(), upper)
+                }
             }
         };
 
@@ -788,9 +794,7 @@ impl<'a> Searcher<'a> {
         let depth = depth.max(1.0);
         let alpha = alpha.max(lower);
         let is_improving = self.stack.improvement() > 0;
-        if alpha >= beta || upper <= alpha || lower >= beta {
-            return Ok(Pv::empty(stand_pat).clip(lower, upper));
-        } else if !IS_PV && !is_check {
+        if !IS_PV && !is_check {
             if alpha.get().abs() < 1000 && depth < *Params::razoring_depth_limit(0) {
                 let margin = convolve([
                     (1.0, Params::razoring_scalar(..)),
@@ -800,7 +804,7 @@ impl<'a> Searcher<'a> {
                 if value + margin.cast::<i16>() <= alpha {
                     let pv = self.qnw(beta, false)?;
                     if pv <= alpha {
-                        return Ok(pv.clip(lower, upper).truncate());
+                        return Ok(pv.truncate());
                     }
                 }
             }
@@ -820,7 +824,7 @@ impl<'a> Searcher<'a> {
 
                 if value - margin.max(0.0).cast::<i16>() >= beta {
                     let blended = Params::rfp_lerp(0).lerp(beta.cast::<f32>(), value.cast::<f32>());
-                    return Ok(Pv::empty(blended.saturate()).clip(lower, upper));
+                    return Ok(Pv::empty(blended.saturate()));
                 }
             }
 
@@ -877,7 +881,7 @@ impl<'a> Searcher<'a> {
                         if pv >= beta && !pv.is_winning() {
                             if self.stack.nmr_min_ply > 0 || depth < *Params::nmv_depth_limit(0) {
                                 self.stack.nmr_prior[ply] += 1;
-                                return Ok(pv.clip(lower, upper).truncate());
+                                return Ok(pv.truncate());
                             }
 
                             let gamma = *Params::nmv_draft(0);
@@ -889,7 +893,7 @@ impl<'a> Searcher<'a> {
 
                             if verified? >= beta {
                                 self.stack.nmr_prior[ply] += 1;
-                                return Ok(pv.clip(lower, upper).truncate());
+                                return Ok(pv.truncate());
                             }
                         }
                     }
@@ -933,7 +937,6 @@ impl<'a> Searcher<'a> {
 
                     drop(next);
                     if pv >= pc_beta {
-                        let pv = pv.clip(lower, upper);
                         let score = ScoreBound::new(alpha..beta, pv.score(), ply);
                         let depth = Params::probcut_depth_bonus(0).add(pc_depth).saturate();
                         let tpos = Transposition::new(score, depth, Some(m), IS_PV || was_pv);
@@ -969,7 +972,7 @@ impl<'a> Searcher<'a> {
                             let pv = -next.nw(se_depth - 1.0, -se_beta + 1, !is_cut)?;
                             se_score = pv.score().max(se_score);
                             if se_score.min(se_beta) >= beta {
-                                return Ok(pv.clip(lower, upper).truncate().transpose(m));
+                                return Ok(pv.truncate().transpose(m));
                             } else if se_score >= se_beta {
                                 break;
                             }
@@ -1004,7 +1007,7 @@ impl<'a> Searcher<'a> {
                     !IS_PV && !is_cut,
                 )?;
 
-                (m, pv.raise(lower))
+                (m, pv)
             }
         };
 
@@ -1111,10 +1114,7 @@ impl<'a> Searcher<'a> {
             }
         }
 
-        if tail >= beta {
-            self.stack.cuts[ply] += 1;
-        }
-
+        tail = tail.clip(lower, upper);
         if tail >= beta && !tail.is_decisive() && !alpha.is_decisive() {
             let s = tail.cast();
             let b = beta.cast();
@@ -1122,13 +1122,13 @@ impl<'a> Searcher<'a> {
             tail = tail.clip(beta, t.lerp(b, s).saturate());
         }
 
-        let tail = tail.lower(upper);
         let score = ScoreBound::new(alpha..beta, tail.score(), ply);
         let tpos = Transposition::new(score, depth.saturate(), Some(head), IS_PV || was_pv);
         self.shared.tt.store(self.stack.pos.zobrists().hash, tpos);
 
         if matches!(score, ScoreBound::Lower(_)) {
             self.update_history(depth, head, moves.assume());
+            self.stack.cuts[ply] += 1;
             if head.is_quiet() {
                 self.stack.killers[ply].insert(head);
             }

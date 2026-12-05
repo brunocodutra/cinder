@@ -18,7 +18,7 @@ pub struct HashSize(#[cfg_attr(test, strategy(Self::MIN..=Self::MAX))] <HashSize
 const unsafe impl Num for HashSize {
     type Repr = usize;
 
-    const MIN: Self::Repr = 0;
+    const MIN: Self::Repr = 1 << 20;
 
     #[cfg(not(test))]
     const MAX: usize = 1 << 45;
@@ -107,7 +107,7 @@ const unsafe impl Num for ThreadCount {
     const MIN: Self::Repr = 1;
 
     #[cfg(not(test))]
-    const MAX: Self::Repr = 1 << 12;
+    const MAX: Self::Repr = 4096;
 
     #[cfg(test)]
     const MAX: Self::Repr = 4;

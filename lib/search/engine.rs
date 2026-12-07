@@ -1256,14 +1256,17 @@ impl<'a> Searcher<'a> {
 
             for depth in Depth::iter() {
                 let mut reduction = 0.0;
+                let center = self.stack.pv.cast::<f32>();
                 let mut window = if self.stack.pv.head().is_some() {
-                    *Params::aw_width(0)
+                    let gamma = *Params::aw_baseline(0);
+                    let delta = *Params::aw_baseline(1);
+                    center.powi(2).mul_add(gamma, delta)
                 } else {
                     f32::INFINITY
                 };
 
-                let mut lower = self.stack.pv.cast::<f32>() - window;
-                let mut upper = self.stack.pv.cast::<f32>() + window;
+                let mut lower = center - window;
+                let mut upper = center + window;
 
                 loop {
                     let bounds = lower.saturate()..upper.saturate();
@@ -1283,7 +1286,7 @@ impl<'a> Searcher<'a> {
 
                     match partial.score() {
                         score if (-lower.saturate::<Score>()..Score::upper()).contains(&-score) => {
-                            window *= Params::aw_width(1);
+                            window *= Params::aw_stretch(1);
                             upper = Params::aw_fl_lerp(0).lerp(lower, upper);
                             lower = score.cast::<f32>() - window;
                             reduction *= Params::aw_fh_reduction(1);
@@ -1291,7 +1294,7 @@ impl<'a> Searcher<'a> {
 
                         score if (upper.saturate::<Score>()..Score::upper()).contains(&score) => {
                             self.stack.pv = partial;
-                            window *= Params::aw_width(2);
+                            window *= Params::aw_stretch(0);
                             upper = score.cast::<f32>() + window;
                             reduction += Params::aw_fh_reduction(0);
                             let stats = Stats::new(

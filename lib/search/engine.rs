@@ -1296,7 +1296,12 @@ impl<'a> Searcher<'a> {
                             self.stack.pv = partial;
                             window *= Params::aw_stretch(0);
                             upper = score.cast::<f32>() + window;
-                            reduction += Params::aw_fh_reduction(0);
+                            reduction = if !score.is_decisive() {
+                                reduction + Params::aw_fh_reduction(0)
+                            } else {
+                                0.0
+                            };
+
                             let stats = Stats::new(
                                 depth - 1,
                                 self.ctrl.seldepth(),

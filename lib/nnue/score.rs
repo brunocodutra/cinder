@@ -1,5 +1,5 @@
-use crate::chess::{Flip, Halfmove};
-use crate::search::{Ply, Value};
+use crate::chess::{Flip, Halfmove, Ply};
+use crate::nnue::Value;
 use crate::util::{Binary, Bits, Bounded, Int, Num};
 use bytemuck::{NoUninit, Zeroable, zeroed};
 
@@ -66,9 +66,9 @@ impl Score {
     #[inline(always)]
     pub fn decision(self) -> Decision {
         if self.is_mating() {
-            Decision::Mating(Ply::new(Score::MAX - self.get()))
+            Decision::Mating(Ply::lower() + (Score::MAX - self.get()))
         } else if self.is_mated() {
-            Decision::Mated(Ply::new(self.get() - Score::MIN))
+            Decision::Mated(Ply::lower() + (self.get() - Score::MIN))
         } else if self.is_winning() {
             Decision::Winning(Ply::upper() - (self.get() - Value::MAX - 1))
         } else if self.is_losing() {

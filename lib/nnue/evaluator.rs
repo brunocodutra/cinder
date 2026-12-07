@@ -1,5 +1,5 @@
 use crate::util::{Assume, Num, StaticSeq};
-use crate::{chess::*, nnue::*, params::Params, search::Ply, simd::*};
+use crate::{chess::*, nnue::*, params::Params, simd::*};
 use bytemuck::Zeroable;
 use derive_more::with_trait::{Debug, Deref};
 use std::hash::{Hash, Hasher};

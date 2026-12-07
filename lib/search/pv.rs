@@ -1,5 +1,5 @@
-use crate::search::{Depth, Line, Score};
-use crate::{chess::Move, util::Num};
+use crate::search::{Depth, Line};
+use crate::{chess::Move, nnue::Score, util::Num};
 use derive_more::with_trait::Deref;
 use std::hash::{Hash, Hasher};
 use std::{cmp::Ordering, ops::Neg};

@@ -1,6 +1,6 @@
-use crate::chess::{Move, Position};
+use crate::chess::{Move, Ply, Position};
 use crate::params::Params;
-use crate::search::{Attention, Depth, Limits, Nodes, Ply, Pv};
+use crate::search::{Attention, Depth, Limits, Nodes, Pv};
 use crate::util::{Float, Num};
 use std::ops::{Deref, Range};
 use std::ptr::NonNull;
@@ -302,7 +302,7 @@ impl<'a> LocalControl<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{nnue::Evaluator, search::Score};
+    use crate::nnue::{Evaluator, Score};
     use std::thread;
     use test_strategy::proptest;
 

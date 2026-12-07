@@ -1,5 +1,5 @@
-use crate::chess::Flip;
-use crate::search::{Ply, Score};
+use crate::chess::{Flip, Ply};
+use crate::nnue::Score;
 use crate::util::{Binary, Bits, Bounded, Int, Num};
 use bytemuck::{NoUninit, Zeroable};
 
@@ -11,7 +11,7 @@ pub struct ValueRepr(#[cfg_attr(test, strategy(Self::MIN..=Self::MAX))] <ValueRe
 const unsafe impl Num for ValueRepr {
     type Repr = i16;
     const MIN: Self::Repr = -Self::MAX;
-    const MAX: Self::Repr = Score::MAX - 2 * (Ply::MAX + 1);
+    const MAX: Self::Repr = Score::MAX - 2 * (Ply::MAX.cast::<i16>() + 1);
 }
 
 const unsafe impl Int for ValueRepr {}

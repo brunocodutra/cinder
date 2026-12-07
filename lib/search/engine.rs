@@ -1,4 +1,4 @@
-use crate::nnue::{Evaluator, Nnue};
+use crate::nnue::{Evaluator, Nnue, Score, Value};
 use crate::search::{ControlFlow::*, *};
 use crate::{chess::*, params::Params, simd::*, syzygy::Syzygy, util::*};
 use bytemuck::{Zeroable, fill_zeroes, zeroed};
@@ -81,7 +81,7 @@ struct Stack {
     continuation: [Option<NonNull<PieceToHistory>>; Ply::LEN],
     correction: [Option<NonNull<Correction<1>>>; Ply::LEN],
     killers: [Killers; Ply::LEN],
-    values: [Value; Ply::LEN],
+    value: [Value; Ply::LEN],
     cuts: [u32; Ply::LEN],
 }
 
@@ -97,7 +97,7 @@ impl Stack {
             continuation: zeroed(),
             correction: zeroed(),
             killers: zeroed(),
-            values: zeroed(),
+            value: zeroed(),
             cuts: zeroed(),
         }
     }
@@ -120,17 +120,17 @@ impl Stack {
 
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    fn value(&self, i: usize) -> Score {
+    fn zobrists(&self, i: usize) -> &Zobrists {
         let idx = self.pos.ply().cast::<usize>().wrapping_sub(i);
-        // IMPORTANT: widen to Score to avoid mate blindness!
-        self.values.get(idx).assume().saturate()
+        self.pos[idx].zobrists()
     }
 
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    fn zobrists(&self, i: usize) -> &Zobrists {
+    fn value(&self, i: usize) -> Score {
         let idx = self.pos.ply().cast::<usize>().wrapping_sub(i);
-        self.pos[idx].zobrists()
+        // IMPORTANT: widen to Score to avoid mate blindness!
+        unsafe { Score::new(self.value.get_unchecked(idx).get()) }
     }
 
     #[inline(always)]
@@ -594,7 +594,7 @@ impl<'a> Searcher<'a> {
         }
 
         let correction = self.correction();
-        self.stack.values[ply] = self.evaluate(correction);
+        self.stack.value[ply] = self.evaluate(correction);
         let transposition = self.transposition();
         if !IS_PV && let Some(t) = transposition {
             let (lower, upper) = t.score.range(ply).into_inner();
@@ -727,7 +727,7 @@ impl<'a> Searcher<'a> {
         }
 
         let correction = self.correction();
-        self.stack.values[ply] = self.evaluate(correction);
+        self.stack.value[ply] = self.evaluate(correction);
         let transposition = self.transposition();
         if !IS_PV && self.stack.pos.halfmove().cast::<f32>() <= *Params::tt_cutoff_hm_limit(0) {
             if let Some(t) = transposition.filter(|t| t.depth.cast::<f32>() >= depth) {
@@ -823,7 +823,7 @@ impl<'a> Searcher<'a> {
                 ]);
 
                 if value - margin.max(0.0).cast::<i16>() >= beta {
-                    let blended = Params::rfp_lerp(0).lerp(beta.cast::<f32>(), value.cast::<f32>());
+                    let blended = Params::rfp_lerp(0).lerp(beta.cast(), value.cast());
                     return Ok(Pv::empty(blended.saturate()));
                 }
             }
@@ -1167,7 +1167,7 @@ impl<'a> Searcher<'a> {
         };
 
         let correction = self.correction();
-        self.stack.values[0] = self.evaluate(correction);
+        self.stack.value[0] = self.evaluate(correction);
         self.stack.attention = self.ctrl.attention(head);
 
         let mut next = self.next(Some(head));

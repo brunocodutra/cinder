@@ -1269,9 +1269,9 @@ impl<'a> Searcher<'a> {
                 let mut upper = center + window;
 
                 loop {
-                    let bounds = lower.saturate()..upper.saturate();
+                    let (alpha, beta) = (lower.saturate(), upper.saturate());
                     let aw_depth = depth.cast::<f32>() - Params::aw_fh_reduction(2).min(reduction);
-                    let Ok(partial) = self.root(&mut moves, aw_depth, bounds) else {
+                    let Ok(partial) = self.root(&mut moves, aw_depth, alpha..beta) else {
                         let stats = Stats::new(
                             depth - 1,
                             self.ctrl.seldepth(),
@@ -1285,17 +1285,18 @@ impl<'a> Searcher<'a> {
                     };
 
                     match partial.score() {
-                        score if (-lower.saturate::<Score>()..Score::upper()).contains(&-score) => {
-                            window *= Params::aw_stretch(1);
+                        score if (-alpha..Score::upper()).contains(&-score) => {
                             upper = Params::aw_fl_lerp(0).lerp(lower, upper);
                             lower = score.cast::<f32>() - window;
+                            window *= Params::aw_stretch(1);
                             reduction *= Params::aw_fh_reduction(1);
                         }
 
-                        score if (upper.saturate::<Score>()..Score::upper()).contains(&score) => {
+                        score if (beta..Score::upper()).contains(&score) => {
                             self.stack.pv = partial;
-                            window *= Params::aw_stretch(0);
                             upper = score.cast::<f32>() + window;
+                            lower = lower.max(beta.cast::<f32>() - window);
+                            window *= Params::aw_stretch(0);
                             reduction = if !score.is_decisive() {
                                 reduction + Params::aw_fh_reduction(0)
                             } else {

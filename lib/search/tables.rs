@@ -1,6 +1,6 @@
-use crate::chess::Zobrist;
-use crate::search::{Age, HashSize, Relevance, Transposition, Value};
+use crate::search::{Age, HashSize, Relevance, Transposition};
 use crate::util::{Assume, Atomic, HugePages, Memory, Num, Prefetch, Vault};
+use crate::{chess::Zobrist, nnue::Value};
 use bytemuck::zeroed;
 use derive_more::with_trait::{Debug, Deref, DerefMut};
 use std::sync::atomic::Ordering::Relaxed;

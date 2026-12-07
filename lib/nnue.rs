@@ -10,8 +10,10 @@ mod l23;
 mod l3o;
 mod layer;
 mod phase;
+mod score;
 mod synapse;
 mod transformer;
+mod value;
 
 pub mod arch;
 
@@ -26,8 +28,10 @@ pub use l12::*;
 pub use l23::*;
 pub use layer::*;
 pub use phase::*;
+pub use score::*;
 pub use synapse::*;
 pub use transformer::*;
+pub use value::*;
 
 /// Quantization scale for the feature transformer.
 pub const FTQ: i16 = 127;

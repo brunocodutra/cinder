@@ -656,7 +656,7 @@ impl<'a> Trainer<'a> {
         self.optimiser.load_weights_from_file(&checkpoint).or_bail()
     }
 
-    fn eval(&mut self, positions: usize, worst: usize, settled_score: f32) -> Result<(), Failure> {
+    fn eval(&mut self, positions: usize, worst: usize) -> Result<(), Failure> {
         let device = self.optimiser.device();
         let model = self.optimiser.definition();
         let weights = self.optimiser.weights();
@@ -692,9 +692,6 @@ impl<'a> Trainer<'a> {
         }
 
         let mut stats = ErrorStats::default();
-        let mut clipped_stats = ErrorStats::default();
-        let mut unsettled_stats = ErrorStats::default();
-        let mut settled_stats = ErrorStats::default();
         let mut offenders = BinaryHeap::with_capacity(worst + 1);
 
         for board in &boards {
@@ -711,21 +708,11 @@ impl<'a> Trainer<'a> {
             let engine = Evaluator::from(*board).evaluate();
             stats.add(bullet, engine);
 
-            clipped_stats.add(
-                bullet.clamp(-settled_score, settled_score),
-                engine.clamp(-settled_score, settled_score),
-            );
-
-            if f32::from(board.score).abs() >= settled_score {
-                settled_stats.add(bullet, engine);
-            } else {
-                unsettled_stats.add(bullet, engine);
-                offenders.push(Reverse(Offender {
-                    board: Board::from(*board),
-                    engine,
-                    bullet,
-                }));
-            }
+            offenders.push(Reverse(Offender {
+                board: Board::from(*board),
+                engine,
+                bullet,
+            }));
 
             if offenders.len() > worst {
                 offenders.pop();
@@ -733,41 +720,11 @@ impl<'a> Trainer<'a> {
         }
 
         println!(
-            "unclipped RMSE {:.2}% and MAE {:.2} cp over {} positions",
+            "RMSE {:.2}% and MAE {:.2} cp over {} positions",
             100.0 * stats.rmse(),
             stats.mae(),
             stats.count
         );
-
-        if clipped_stats.count > 0 {
-            println!(
-                "clipped({}) RMSE {:.2}% and MAE {:.2} cp over {} positions",
-                settled_score,
-                100.0 * clipped_stats.rmse(),
-                clipped_stats.mae(),
-                clipped_stats.count
-            );
-        }
-
-        if unsettled_stats.count > 0 {
-            println!(
-                "unsettled(< {}) RMSE {:.2}% and MAE {:.2} cp over {} positions",
-                settled_score,
-                100.0 * unsettled_stats.rmse(),
-                unsettled_stats.mae(),
-                unsettled_stats.count
-            );
-        }
-
-        if settled_stats.count > 0 {
-            println!(
-                "settled(>= {}) RMSE {:.2}% and MAE {:.2} cp over {} positions",
-                settled_score,
-                100.0 * settled_stats.rmse(),
-                settled_stats.mae(),
-                settled_stats.count
-            );
-        }
 
         if !offenders.is_empty() {
             println!("worst {} offenders:", offenders.len());
@@ -1006,9 +963,6 @@ enum Mode {
         /// How many worst offenders to report.
         #[clap(long, default_value_t = 10)]
         worst: usize,
-        /// Score beyond which to assume the outcome is settled.
-        #[clap(long, default_value_t = 1200.0)]
-        settled_score: f32,
     },
 }
 
@@ -1033,10 +987,9 @@ impl Orchestrator {
                 superbatch,
                 positions,
                 worst,
-                settled_score,
             } => {
                 trainer.load_from_checkpoint(*stage, *superbatch)?;
-                trainer.eval(*positions, *worst, *settled_score)
+                trainer.eval(*positions, *worst)
             }
         }
     }

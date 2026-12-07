@@ -8,7 +8,7 @@ use std::ops::{Index, IndexMut};
 pub struct PlyRepr(#[cfg_attr(test, strategy(Self::MIN..=Self::MAX))] <PlyRepr as Num>::Repr);
 
 const unsafe impl Num for PlyRepr {
-    type Repr = i16;
+    type Repr = i8;
     const MIN: Self::Repr = 0;
     const MAX: Self::Repr = (Ply::LEN - 1).cast();
 }
@@ -20,7 +20,7 @@ pub type Ply = Bounded<PlyRepr>;
 
 const impl Ply {
     #[cfg(not(test))]
-    pub const LEN: usize = 160;
+    pub const LEN: usize = 128;
 
     #[cfg(test)]
     pub const LEN: usize = 8;

@@ -19,14 +19,14 @@ pub type Depth = Bounded<DepthRepr>;
 
 const impl Depth {
     #[cfg(not(test))]
-    pub const LEN: usize = 128;
+    pub const LEN: usize = 64;
 
     #[cfg(test)]
     pub const LEN: usize = 4;
 }
 
 impl Binary for Depth {
-    type Bits = Bits<u8, 7>;
+    type Bits = Bits<u8, 6>;
 
     #[inline(always)]
     fn encode(&self) -> Self::Bits {

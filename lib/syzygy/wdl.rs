@@ -1,6 +1,5 @@
-use crate::search::{Ply, Score};
-use crate::util::{Niched, Num};
-use crate::{syzygy::Dtz, util::Int};
+use crate::util::{Int, Niched, Num};
+use crate::{chess::Ply, nnue::Score, syzygy::Dtz};
 use bytemuck::Zeroable;
 use std::ops::Neg;
 

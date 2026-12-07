@@ -1,3 +1,4 @@
+use crate::nnue::{Decision, Value};
 use crate::{chess::Move, search::*, util::Num};
 use std::fmt::{self, Display, Formatter};
 use std::{ops::Mul, time::Duration};

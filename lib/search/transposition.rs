@@ -1,7 +1,7 @@
-use crate::chess::{Halfmove, Move};
-use crate::params::Params;
-use crate::search::{Depth, Line, Ply, Pv, Score};
+use crate::chess::{Halfmove, Move, Ply};
+use crate::search::{Depth, Line, Pv};
 use crate::util::{Binary, Bits, Int, Num};
+use crate::{nnue::Score, params::Params};
 use bytemuck::{NoUninit, Zeroable, zeroed};
 use std::ops::{Range, RangeInclusive};
 use std::{cmp::Ordering, hint::unreachable_unchecked};
@@ -345,7 +345,7 @@ mod tests {
     fn bound_returns_score_bound(
         #[filter(!#b.is_empty())] b: Range<Score>,
         s: Score,
-        #[filter((0..=(Score::MAX - #s.get().abs())).contains(&#p.get()))] p: Ply,
+        #[filter((0..=(Score::MAX - #s.get().abs())).contains(&#p.cast()))] p: Ply,
     ) {
         assert_eq!(ScoreBound::new(b, s, p).bound(p), s);
     }
@@ -355,7 +355,7 @@ mod tests {
     fn lower_returns_score_lower_bound(
         #[filter(!#b.is_empty())] b: Range<Score>,
         #[filter(#s > #b.start)] s: Score,
-        #[filter((0..=(Score::MAX - #s.get().abs())).contains(&#p.get()))] p: Ply,
+        #[filter((0..=(Score::MAX - #s.get().abs())).contains(&#p.cast()))] p: Ply,
     ) {
         assert_eq!(ScoreBound::new(b, s, p).lower(p), s);
     }
@@ -365,7 +365,7 @@ mod tests {
     fn upper_returns_score_upper_bound(
         #[filter(!#b.is_empty())] b: Range<Score>,
         #[filter(#s < #b.end)] s: Score,
-        #[filter((0..=(Score::MAX - #s.get().abs())).contains(&#p.get()))] p: Ply,
+        #[filter((0..=(Score::MAX - #s.get().abs())).contains(&#p.cast()))] p: Ply,
     ) {
         assert_eq!(ScoreBound::new(b, s, p).upper(p), s);
     }
@@ -375,7 +375,7 @@ mod tests {
     fn bound_is_within_range(
         #[filter(!#b.is_empty())] b: Range<Score>,
         s: Score,
-        #[filter((0..=(Score::MAX - #s.get().abs())).contains(&#p.get()))] p: Ply,
+        #[filter((0..=(Score::MAX - #s.get().abs())).contains(&#p.cast()))] p: Ply,
     ) {
         assert!(ScoreBound::new(b, s, p).range(p).contains(&s));
     }

@@ -4,7 +4,7 @@ use crate::search::{Attention, Depth, Limits, Nodes, Pv};
 use crate::util::{Float, Num};
 use std::ops::{Deref, Range};
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 /// Controls the search flow.
@@ -77,13 +77,13 @@ impl GlobalControl {
     /// The number of nodes visited so far.
     #[inline(always)]
     pub fn visited(&self) -> u64 {
-        self.nodes.load(Ordering::Relaxed)
+        self.nodes.load(Relaxed)
     }
 
     /// Interrupts an ongoing search.
     #[inline(always)]
     pub fn abort(&self) {
-        self.abort.store(true, Ordering::Relaxed);
+        self.abort.store(true, Relaxed);
     }
 }
 
@@ -92,7 +92,6 @@ impl GlobalControl {
 pub struct Active<'a> {
     global: &'a GlobalControl,
     attention: Attention,
-    peak_depth: Depth,
     peak_ply: Ply,
     elapsed: f32,
     score_trend: f32,
@@ -101,12 +100,13 @@ pub struct Active<'a> {
 }
 
 impl<'a> Active<'a> {
+    const LAP: u64 = 1024;
+
     #[inline(always)]
     pub fn new(global: &'a GlobalControl) -> Self {
         Active {
             global,
             attention: Default::default(),
-            peak_depth: Depth::lower(),
             peak_ply: Ply::lower(),
             elapsed: 0.0,
             score_trend: f32::NAN,
@@ -115,34 +115,22 @@ impl<'a> Active<'a> {
         }
     }
 
+    /// The largest ply reached.
     #[inline(always)]
     pub fn seldepth(&self) -> u16 {
         self.peak_ply.cast::<u16>() + 1
     }
 
+    /// Controls the flow when entering a new depth iteration.
     #[inline(always)]
-    pub fn check(&mut self, depth: Depth, ply: Ply, pv: &Pv) -> ControlFlow {
-        const LAP: u64 = 1024;
-
-        if self.nodes.is_multiple_of(LAP) || ply == 0 {
-            self.elapsed = self.elapsed().as_secs_f32();
-        }
-
-        self.nodes += 1;
-        if self.nodes.is_multiple_of(LAP) {
-            self.global_nodes = self.global.nodes.fetch_add(LAP, Ordering::Relaxed) + LAP;
-        }
-
-        if ply > self.peak_ply {
-            self.peak_ply = ply;
-        }
+    pub fn enter(&mut self, depth: Depth, pv: &Pv) -> ControlFlow {
+        self.elapsed = self.elapsed().as_secs_f32();
 
         let score = pv.cast::<f32>();
         if self.score_trend.is_nan() {
             self.score_trend = score;
-        } else if ply == 0 && depth > self.peak_depth {
+        } else {
             self.score_trend = Params::score_trend_inertia(0).lerp(self.score_trend, score);
-            self.peak_depth = depth;
         }
 
         let Some(head) = pv.head() else {
@@ -150,32 +138,62 @@ impl<'a> Active<'a> {
         };
 
         #[expect(clippy::if_same_then_else)]
-        if self.abort.load(Ordering::Relaxed) {
+        if self.abort.load(Relaxed) {
             return ControlFlow::Abort;
-        } else if self.global_nodes + self.nodes % LAP >= self.max_nodes {
+        } else if self.global_nodes + self.nodes % Self::LAP >= self.max_nodes {
             return ControlFlow::Abort;
         } else if self.elapsed >= self.max_time {
             return ControlFlow::Abort;
         } else if depth > self.max_depth {
             return ControlFlow::Stop;
-        } else if ply == 0 {
-            let gamma = *Params::score_trend_scale(0);
-            let delta = *Params::score_trend_scale(1);
-            let diff = self.score_trend - score;
-            let trend_scale = diff.abs().mul_add(gamma, delta).recip().mul_add(diff, 1.0);
-
-            let nodes = self.nodes.max(5000).cast::<f32>();
-            let focus_scale = Params::pv_focus_scale(0).mul_add(
-                self.attention.nodes(head).cast::<f32>() / nodes,
-                *Params::pv_focus_scale(1),
-            );
-
-            if self.elapsed >= self.target_time * trend_scale * focus_scale {
-                return ControlFlow::Stop;
-            }
         }
 
-        ControlFlow::Continue
+        let gamma = *Params::score_trend_scale(0);
+        let delta = *Params::score_trend_scale(1);
+        let diff = self.score_trend - score;
+        let trend_scale = diff.abs().mul_add(gamma, delta).recip().mul_add(diff, 1.0);
+
+        let nodes = self.nodes.max(5000).cast::<f32>();
+        let focus_scale = Params::pv_focus_scale(0).mul_add(
+            self.attention.nodes(head).cast::<f32>() / nodes,
+            *Params::pv_focus_scale(1),
+        );
+
+        if self.elapsed >= self.target_time * trend_scale * focus_scale {
+            ControlFlow::Stop
+        } else {
+            ControlFlow::Continue
+        }
+    }
+
+    /// Controls the flow when visiting a new node.
+    #[inline(always)]
+    pub fn visit(&mut self, ply: Ply, pv: &Pv) -> ControlFlow {
+        if ply > self.peak_ply {
+            self.peak_ply = ply;
+        }
+
+        if self.nodes.is_multiple_of(Self::LAP) {
+            self.elapsed = self.elapsed().as_secs_f32();
+        }
+
+        self.nodes += 1;
+        if self.nodes.is_multiple_of(Self::LAP) {
+            self.global_nodes = self.global.nodes.fetch_add(Self::LAP, Relaxed) + Self::LAP;
+        }
+
+        #[expect(clippy::if_same_then_else)]
+        if pv.head().is_none() {
+            ControlFlow::Continue
+        } else if self.abort.load(Relaxed) {
+            ControlFlow::Abort
+        } else if self.global_nodes + self.nodes % Self::LAP >= self.max_nodes {
+            ControlFlow::Abort
+        } else if self.elapsed >= self.max_time {
+            ControlFlow::Abort
+        } else {
+            ControlFlow::Continue
+        }
     }
 }
 
@@ -197,6 +215,8 @@ pub struct Passive<'a> {
 }
 
 impl<'a> Passive<'a> {
+    const LAP: u64 = 16384;
+
     #[inline(always)]
     pub fn new(global: &'a GlobalControl) -> Self {
         Passive {
@@ -212,19 +232,17 @@ impl<'a> Passive<'a> {
     }
 
     #[inline(always)]
-    pub fn check(&mut self, _: Depth, ply: Ply, _: &Pv) -> ControlFlow {
-        const LAP: u64 = 16384;
-
-        self.nodes += 1;
-        if self.nodes.is_multiple_of(LAP) {
-            self.global.nodes.fetch_add(LAP, Ordering::Relaxed);
-        }
-
+    pub fn visit(&mut self, ply: Ply, _: &Pv) -> ControlFlow {
         if ply > self.peak_ply {
             self.peak_ply = ply;
         }
 
-        if self.abort.load(Ordering::Relaxed) {
+        self.nodes += 1;
+        if self.nodes.is_multiple_of(Self::LAP) {
+            self.global.nodes.fetch_add(Self::LAP, Relaxed);
+        }
+
+        if self.abort.load(Relaxed) {
             ControlFlow::Abort
         } else {
             ControlFlow::Continue
@@ -289,12 +307,21 @@ impl<'a> LocalControl<'a> {
         }
     }
 
+    /// Controls the flow when entering a new depth iteration.
+    #[inline(always)]
+    pub fn enter(&mut self, depth: Depth, pv: &Pv) -> ControlFlow {
+        match self {
+            LocalControl::Active(ctrl) => ctrl.enter(depth, pv),
+            LocalControl::Passive(_) => ControlFlow::Continue,
+        }
+    }
+
     /// Whether the search should expand a node.
     #[inline(always)]
-    pub fn check(&mut self, depth: Depth, ply: Ply, pv: &Pv) -> ControlFlow {
+    pub fn visit(&mut self, ply: Ply, pv: &Pv) -> ControlFlow {
         match self {
-            LocalControl::Active(ctrl) => ctrl.check(depth, ply, pv),
-            LocalControl::Passive(ctrl) => ctrl.check(depth, ply, pv),
+            LocalControl::Active(ctrl) => ctrl.visit(ply, pv),
+            LocalControl::Passive(ctrl) => ctrl.visit(ply, pv),
         }
     }
 }
@@ -317,8 +344,7 @@ mod tests {
 
     #[proptest]
     #[cfg_attr(miri, ignore)]
-    fn active_counts_nodes_visited(
-        #[filter(#d < Depth::MAX)] d: Depth,
+    fn active_visit_counts_nodes_visited(
         pos: Evaluator,
         o: Duration,
         #[filter(#pv.head().is_some())] pv: Pv,
@@ -326,14 +352,28 @@ mod tests {
         let global = GlobalControl::new(&pos, Limits::none(), o);
         let mut active = Active::new(&global);
         assert_eq!(active.nodes, 0);
-        assert_eq!(active.check(d, pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(active.visit(pos.ply(), &pv), ControlFlow::Continue);
         assert_eq!(active.nodes, 1);
     }
 
     #[proptest]
     #[cfg_attr(miri, ignore)]
-    fn passive_counts_nodes_visited(
-        #[filter(#d < Depth::MAX)] d: Depth,
+    fn active_enter_does_not_count_nodes_visited(
+        pos: Evaluator,
+        d: Depth,
+        o: Duration,
+        #[filter(#pv.head().is_some())] pv: Pv,
+    ) {
+        let global = GlobalControl::new(&pos, Limits::none(), o);
+        let mut active = Active::new(&global);
+        assert_eq!(active.nodes, 0);
+        assert_eq!(active.enter(d, &pv), ControlFlow::Continue);
+        assert_eq!(active.nodes, 0);
+    }
+
+    #[proptest]
+    #[cfg_attr(miri, ignore)]
+    fn passive_visit_counts_nodes_visited(
         pos: Evaluator,
         o: Duration,
         #[filter(#pv.head().is_some())] pv: Pv,
@@ -341,13 +381,43 @@ mod tests {
         let global = GlobalControl::new(&pos, Limits::none(), o);
         let mut passive = Passive::new(&global);
         assert_eq!(passive.nodes, 0);
-        assert_eq!(passive.check(d, pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(passive.visit(pos.ply(), &pv), ControlFlow::Continue);
         assert_eq!(passive.nodes, 1);
     }
 
     #[proptest]
     #[cfg_attr(miri, ignore)]
-    fn active_aborts_if_time_is_up(
+    fn passive_enter_does_not_count_nodes_visited(
+        pos: Evaluator,
+        d: Depth,
+        o: Duration,
+        #[filter(#pv.head().is_some())] pv: Pv,
+    ) {
+        let global = GlobalControl::new(&pos, Limits::none(), o);
+        let mut local = LocalControl::passive(&global);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
+        if let LocalControl::Passive(ctrl) = &local {
+            assert_eq!(ctrl.nodes, 0);
+        }
+    }
+
+    #[proptest]
+    #[cfg_attr(miri, ignore)]
+    fn active_visit_aborts_if_time_is_up(
+        pos: Evaluator,
+        o: Duration,
+        #[filter(#pv.head().is_some())] pv: Pv,
+    ) {
+        let global = GlobalControl::new(&pos, Limits::time(Duration::ZERO), o);
+        let mut local = LocalControl::active(&global);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
+    }
+
+    #[proptest]
+    #[cfg_attr(miri, ignore)]
+    fn active_enter_aborts_if_time_is_up(
         pos: Evaluator,
         d: Depth,
         o: Duration,
@@ -355,31 +425,44 @@ mod tests {
     ) {
         let global = GlobalControl::new(&pos, Limits::time(Duration::ZERO), o);
         let mut local = LocalControl::active(&global);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Abort);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Abort);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Abort);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
     }
 
     #[proptest]
     #[cfg_attr(miri, ignore)]
-    fn passive_continues_if_time_is_up(
-        d: Depth,
+    fn passive_visit_continues_if_time_is_up(
         pos: Evaluator,
         o: Duration,
         #[filter(#pv.head().is_some())] pv: Pv,
     ) {
         let global = GlobalControl::new(&pos, Limits::time(Duration::ZERO), o);
         let mut local = LocalControl::passive(&global);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Continue);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Continue);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
     }
 
     #[proptest]
     #[cfg_attr(miri, ignore)]
-    fn active_stops_if_searched_for_sufficient_time(
+    fn passive_enter_continues_if_time_is_up(
+        pos: Evaluator,
         d: Depth,
-        #[filter(#pos.ply() == 0)] pos: Evaluator,
+        o: Duration,
+        #[filter(#pv.head().is_some())] pv: Pv,
+    ) {
+        let global = GlobalControl::new(&pos, Limits::time(Duration::ZERO), o);
+        let mut local = LocalControl::passive(&global);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
+    }
+
+    #[proptest]
+    #[cfg_attr(miri, ignore)]
+    fn active_visit_continues_if_searched_for_sufficient_time(
+        pos: Evaluator,
         o: Duration,
         #[filter(#pv.head().is_some())] pv: Pv,
     ) {
@@ -387,15 +470,31 @@ mod tests {
         global.max_time = f32::MAX;
 
         let mut local = LocalControl::active(&global);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Stop);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Stop);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Stop);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
     }
 
     #[proptest]
     #[cfg_attr(miri, ignore)]
-    fn passive_continues_if_searched_for_sufficient_time(
+    fn active_enter_stops_if_searched_for_sufficient_time(
+        pos: Evaluator,
         d: Depth,
+        o: Duration,
+        #[filter(#pv.head().is_some())] pv: Pv,
+    ) {
+        let mut global = GlobalControl::new(&pos, Limits::clock(o, Duration::ZERO), o);
+        global.max_time = f32::MAX;
+
+        let mut local = LocalControl::active(&global);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Stop);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Stop);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Stop);
+    }
+
+    #[proptest]
+    #[cfg_attr(miri, ignore)]
+    fn passive_visit_continues_if_searched_for_sufficient_time(
         #[filter(#pos.ply() == 0)] pos: Evaluator,
         o: Duration,
         #[filter(#pv.head().is_some())] pv: Pv,
@@ -404,15 +503,31 @@ mod tests {
         global.max_time = f32::MAX;
 
         let mut local = LocalControl::passive(&global);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Continue);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Continue);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
     }
 
     #[proptest]
     #[cfg_attr(miri, ignore)]
-    fn active_stops_if_searched_for_too_long(
+    fn passive_enter_continues_if_searched_for_sufficient_time(
+        pos: Evaluator,
         d: Depth,
+        o: Duration,
+        #[filter(#pv.head().is_some())] pv: Pv,
+    ) {
+        let mut global = GlobalControl::new(&pos, Limits::clock(o, Duration::ZERO), o);
+        global.max_time = f32::MAX;
+
+        let mut local = LocalControl::passive(&global);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
+    }
+
+    #[proptest]
+    #[cfg_attr(miri, ignore)]
+    fn active_visit_stops_if_searched_for_too_long(
         #[filter(#pos.ply() == 0)] pos: Evaluator,
         o: Duration,
         #[filter(#pv.head().is_some())] pv: Pv,
@@ -420,15 +535,30 @@ mod tests {
         let global = GlobalControl::new(&pos, Limits::clock(o, Duration::ZERO), o);
 
         let mut local = LocalControl::active(&global);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Abort);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Abort);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Abort);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
     }
 
     #[proptest]
     #[cfg_attr(miri, ignore)]
-    fn passive_continues_if_searched_for_too_long(
+    fn active_enter_stops_if_searched_for_too_long(
+        pos: Evaluator,
         d: Depth,
+        o: Duration,
+        #[filter(#pv.head().is_some())] pv: Pv,
+    ) {
+        let global = GlobalControl::new(&pos, Limits::clock(o, Duration::ZERO), o);
+
+        let mut local = LocalControl::active(&global);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
+    }
+
+    #[proptest]
+    #[cfg_attr(miri, ignore)]
+    fn passive_visit_continues_if_searched_for_too_long(
         #[filter(#pos.ply() == 0)] pos: Evaluator,
         o: Duration,
         #[filter(#pv.head().is_some())] pv: Pv,
@@ -436,75 +566,131 @@ mod tests {
         let global = GlobalControl::new(&pos, Limits::clock(o, Duration::ZERO), o);
 
         let mut local = LocalControl::passive(&global);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Continue);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Continue);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
     }
 
     #[proptest]
     #[cfg_attr(miri, ignore)]
-    fn active_stops_if_target_depth_is_reached(
-        d: Depth,
+    fn passive_enter_continues_if_searched_for_too_long(
         pos: Evaluator,
+        d: Depth,
         o: Duration,
         #[filter(#pv.head().is_some())] pv: Pv,
     ) {
-        let global = GlobalControl::new(&pos, Limits::depth(Depth::lower()), o);
-        let mut local = LocalControl::active(&global);
-        assert_eq!(local.check(d + 1, pos.ply(), &pv), ControlFlow::Stop);
-        assert_eq!(local.check(d + 1, pos.ply(), &pv), ControlFlow::Stop);
-        assert_eq!(local.check(d + 1, pos.ply(), &pv), ControlFlow::Stop);
+        let global = GlobalControl::new(&pos, Limits::clock(o, Duration::ZERO), o);
+
+        let mut local = LocalControl::passive(&global);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
     }
 
     #[proptest]
     #[cfg_attr(miri, ignore)]
-    fn passive_continues_if_target_depth_is_reached(
-        d: Depth,
+    fn passive_visit_continues_if_target_depth_is_reached(
         pos: Evaluator,
         o: Duration,
         #[filter(#pv.head().is_some())] pv: Pv,
     ) {
         let global = GlobalControl::new(&pos, Limits::depth(Depth::lower()), o);
         let mut local = LocalControl::passive(&global);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Continue);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Continue);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
     }
 
     #[proptest]
     #[cfg_attr(miri, ignore)]
-    fn active_aborts_if_node_count_is_reached(
+    fn passive_enter_continues_if_target_depth_is_reached(
+        pos: Evaluator,
         d: Depth,
+        o: Duration,
+        #[filter(#pv.head().is_some())] pv: Pv,
+    ) {
+        let global = GlobalControl::new(&pos, Limits::depth(Depth::lower()), o);
+        let mut local = LocalControl::passive(&global);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
+    }
+
+    #[proptest]
+    #[cfg_attr(miri, ignore)]
+    fn active_visit_continues_if_target_depth_is_reached(
+        pos: Evaluator,
+        o: Duration,
+        #[filter(#pv.head().is_some())] pv: Pv,
+    ) {
+        let global = GlobalControl::new(&pos, Limits::depth(Depth::lower()), o);
+        let mut local = LocalControl::active(&global);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
+    }
+
+    #[proptest]
+    #[cfg_attr(miri, ignore)]
+    fn active_visit_aborts_if_node_count_is_reached(
         pos: Evaluator,
         o: Duration,
         #[filter(#pv.head().is_some())] pv: Pv,
     ) {
         let global = GlobalControl::new(&pos, Limits::nodes(0), o);
         let mut local = LocalControl::active(&global);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Abort);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Abort);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Abort);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
     }
 
     #[proptest]
     #[cfg_attr(miri, ignore)]
-    fn passive_continues_if_node_count_is_reached(
+    fn active_enter_aborts_if_node_count_is_reached(
+        pos: Evaluator,
         d: Depth,
+        o: Duration,
+        #[filter(#pv.head().is_some())] pv: Pv,
+    ) {
+        let global = GlobalControl::new(&pos, Limits::nodes(0), o);
+        let mut local = LocalControl::active(&global);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
+    }
+
+    #[proptest]
+    #[cfg_attr(miri, ignore)]
+    fn passive_visit_continues_if_node_count_is_reached(
         pos: Evaluator,
         o: Duration,
         #[filter(#pv.head().is_some())] pv: Pv,
     ) {
         let global = GlobalControl::new(&pos, Limits::nodes(0), o);
         let mut local = LocalControl::passive(&global);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Continue);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Continue);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
     }
 
     #[proptest]
     #[cfg_attr(miri, ignore)]
-    fn active_aborts_upon_request(
+    fn passive_enter_continues_if_node_count_is_reached(
+        pos: Evaluator,
         d: Depth,
+        o: Duration,
+        #[filter(#pv.head().is_some())] pv: Pv,
+    ) {
+        let global = GlobalControl::new(&pos, Limits::nodes(0), o);
+        let mut local = LocalControl::passive(&global);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
+    }
+
+    #[proptest]
+    #[cfg_attr(miri, ignore)]
+    fn active_visit_aborts_upon_request(
         pos: Evaluator,
         o: Duration,
         #[filter(#pv.head().is_some())] pv: Pv,
@@ -513,15 +699,31 @@ mod tests {
         global.abort();
 
         let mut local = LocalControl::active(&global);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Abort);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Abort);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Abort);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
     }
 
     #[proptest]
     #[cfg_attr(miri, ignore)]
-    fn passive_aborts_upon_request(
+    fn active_enter_aborts_upon_request(
+        pos: Evaluator,
         d: Depth,
+        o: Duration,
+        #[filter(#pv.head().is_some())] pv: Pv,
+    ) {
+        let global = GlobalControl::new(&pos, Limits::none(), o);
+        global.abort();
+
+        let mut local = LocalControl::active(&global);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
+    }
+
+    #[proptest]
+    #[cfg_attr(miri, ignore)]
+    fn passive_visit_aborts_upon_request(
         pos: Evaluator,
         o: Duration,
         #[filter(#pv.head().is_some())] pv: Pv,
@@ -530,9 +732,41 @@ mod tests {
         global.abort();
 
         let mut local = LocalControl::passive(&global);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Abort);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Abort);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Abort);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
+    }
+
+    #[proptest]
+    #[cfg_attr(miri, ignore)]
+    fn passive_enter_continues_upon_request(
+        pos: Evaluator,
+        d: Depth,
+        o: Duration,
+        #[filter(#pv.head().is_some())] pv: Pv,
+    ) {
+        let global = GlobalControl::new(&pos, Limits::none(), o);
+        global.abort();
+
+        let mut local = LocalControl::passive(&global);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
+    }
+
+    #[proptest]
+    #[cfg_attr(miri, ignore)]
+    fn active_enter_stops_if_target_depth_is_reached(
+        pos: Evaluator,
+        d: Depth,
+        o: Duration,
+        #[filter(#pv.head().is_some())] pv: Pv,
+    ) {
+        let global = GlobalControl::new(&pos, Limits::depth(Depth::lower()), o);
+        let mut local = LocalControl::active(&global);
+        assert_eq!(local.enter(d + 1, &pv), ControlFlow::Stop);
+        assert_eq!(local.enter(d + 1, &pv), ControlFlow::Stop);
+        assert_eq!(local.enter(d + 1, &pv), ControlFlow::Stop);
     }
 
     #[proptest]
@@ -542,24 +776,29 @@ mod tests {
 
         let global = GlobalControl::new(&pos, Limits::time(Duration::ZERO), o);
         let mut local = LocalControl::active(&global);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
 
         let global = GlobalControl::new(&pos, Limits::clock(Duration::ZERO, Duration::ZERO), o);
         let mut local = LocalControl::active(&global);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
 
         let global = GlobalControl::new(&pos, Limits::depth(Depth::lower()), o);
         let mut local = LocalControl::active(&global);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
 
         let global = GlobalControl::new(&pos, Limits::nodes(0), o);
         let mut local = LocalControl::active(&global);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
 
         let global = GlobalControl::new(&pos, Limits::nodes(0), o);
         global.abort();
 
         let mut local = LocalControl::active(&global);
-        assert_eq!(local.check(d, pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
+        assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
     }
 }

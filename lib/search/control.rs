@@ -315,6 +315,15 @@ impl<'a> LocalControl<'a> {
         }
     }
 
+    /// Whether the previous PV maintains.
+    #[inline(always)]
+    pub fn is_pv_stable(&self, pv: &Pv) -> bool {
+        match self {
+            LocalControl::Active(ctrl) => ctrl.is_pv_stable(pv),
+            LocalControl::Passive(_) => true,
+        }
+    }
+
     /// The PV [`Attention`] statistics.
     #[inline(always)]
     pub fn attention(&mut self, head: Move) -> Option<NonNull<Nodes>> {

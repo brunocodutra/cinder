@@ -1256,19 +1256,24 @@ impl<'a> Searcher<'a> {
             moves.rate(self, self.stack.pv.head());
 
             for depth in Depth::iter() {
+                let is_pv_stable = self.ctrl.is_pv_stable(&self.stack.pv);
                 if self.ctrl.enter(depth, &self.stack.pv) != Continue {
                     return;
                 }
 
                 let mut reduction = 0.0;
                 let center = self.stack.pv.cast::<f32>();
-                let mut window = if self.stack.pv.head().is_some() {
+                let mut window = self.stack.pv.head().map_or(f32::INFINITY, |_| {
+                    let scale = if is_pv_stable {
+                        *Params::aw_pv_stability(0)
+                    } else {
+                        *Params::aw_pv_stability(1)
+                    };
+
                     let gamma = *Params::aw_baseline(0);
                     let delta = *Params::aw_baseline(1);
-                    center.powi(2).mul_add(gamma, delta)
-                } else {
-                    f32::INFINITY
-                };
+                    center.powi(2).mul_add(gamma, delta) * scale
+                });
 
                 let mut lower = center - window;
                 let mut upper = center + window;

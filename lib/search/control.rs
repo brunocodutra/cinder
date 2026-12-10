@@ -1,7 +1,7 @@
 use crate::chess::{Move, Ply, Position};
-use crate::params::Params;
 use crate::search::{Attention, Depth, Limits, Nodes, Pv};
 use crate::util::{Float, Num};
+use crate::{nnue::Score, params::Params};
 use std::ops::{Deref, Range};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -92,9 +92,10 @@ impl GlobalControl {
 pub struct Active<'a> {
     global: &'a GlobalControl,
     attention: Attention,
+    last_pv: Pv<1>,
+    score_trend: f32,
     peak_ply: Ply,
     elapsed: f32,
-    score_trend: f32,
     global_nodes: u64,
     nodes: u64,
 }
@@ -107,9 +108,10 @@ impl<'a> Active<'a> {
         Active {
             global,
             attention: Default::default(),
+            last_pv: Pv::empty(Score::lower()),
+            score_trend: f32::NAN,
             peak_ply: Ply::lower(),
             elapsed: 0.0,
-            score_trend: f32::NAN,
             global_nodes: 0,
             nodes: 0,
         }
@@ -119,6 +121,12 @@ impl<'a> Active<'a> {
     #[inline(always)]
     pub fn seldepth(&self) -> u16 {
         self.peak_ply.cast::<u16>() + 1
+    }
+
+    /// Whether the previous PV maintains.
+    #[inline(always)]
+    pub fn is_pv_stable(&self, pv: &Pv) -> bool {
+        self.last_pv.head() == pv.head() && pv.score() >= self.last_pv.score()
     }
 
     /// Controls the flow when entering a new depth iteration.
@@ -151,15 +159,24 @@ impl<'a> Active<'a> {
         let gamma = *Params::score_trend_scale(0);
         let delta = *Params::score_trend_scale(1);
         let diff = self.score_trend - score;
-        let trend_scale = diff.abs().mul_add(gamma, delta).recip().mul_add(diff, 1.0);
+        let trend = diff.abs().mul_add(gamma, delta).recip().mul_add(diff, 1.0);
 
         let nodes = self.nodes.max(5000).cast::<f32>();
-        let focus_scale = Params::pv_focus_scale(0).mul_add(
+        let focus = Params::pv_focus_scale(0).mul_add(
             self.attention.nodes(head).cast::<f32>() / nodes,
             *Params::pv_focus_scale(1),
         );
 
-        if self.elapsed >= self.target_time * trend_scale * focus_scale {
+        let stability = if self.last_pv.head().is_none() {
+            1.0
+        } else if self.is_pv_stable(pv) {
+            *Params::pv_stability_scale(0)
+        } else {
+            *Params::pv_stability_scale(1)
+        };
+
+        self.last_pv = pv.truncate();
+        if self.elapsed >= self.target_time * trend * focus * stability {
             ControlFlow::Stop
         } else {
             ControlFlow::Continue
@@ -329,7 +346,7 @@ impl<'a> LocalControl<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::nnue::{Evaluator, Score};
+    use crate::nnue::Evaluator;
     use std::thread;
     use test_strategy::proptest;
 

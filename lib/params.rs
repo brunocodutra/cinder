@@ -205,9 +205,10 @@ macro_rules! params {
 
 params! {
     moves_left: [0.0076926323, 0.038901687],
-    time_limits: [0.51114047, 0.81476027],
+    time_limits: [0.45434707, 0.81476027],
     score_trend_inertia: [0.13477112],
     score_trend_scale: [1.1449345, 31.25194],
+    pv_stability_scale: [0.9, 1.1],
     pv_focus_scale: [-1.4857069, 1.920175],
     piece_values: [51.76566, 192.70207, 202.70927, 353.73688, 655.53925, 0.0],
     piece_values_scaling: [52.282032, 185.24663, 205.27357, 361.68713, 641.96857, 0.0],

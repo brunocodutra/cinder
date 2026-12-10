@@ -575,7 +575,7 @@ impl<'a> Searcher<'a> {
     ) -> Result<Pv<0>, Interrupted> {
         self.stack.attention.update(1);
         let ply = self.stack.pos.ply();
-        if self.ctrl.check(zeroed(), ply, &self.stack.pv) == Abort {
+        if self.ctrl.visit(ply, &self.stack.pv) == Abort {
             return Err(Interrupted);
         }
 
@@ -708,7 +708,7 @@ impl<'a> Searcher<'a> {
 
         self.stack.attention.update(1);
         let ply = self.stack.pos.ply();
-        if self.ctrl.check(depth.saturate(), ply, &self.stack.pv) == Abort {
+        if self.ctrl.visit(ply, &self.stack.pv) == Abort {
             return Err(Interrupted);
         }
 
@@ -1157,14 +1157,10 @@ impl<'a> Searcher<'a> {
         self.stack.nmr_prior[1] = 0;
         self.stack.cuts[2] = 0;
 
-        let (alpha, beta) = (bounds.start, bounds.end);
-        if self.ctrl.check(depth.saturate(), zeroed(), &self.stack.pv) != Continue {
-            return Err(Interrupted);
-        }
-
         let pv_move = self.stack.pv.head();
         let is_check = self.stack.pos.is_check();
         let was_quiet = pv_move.is_none_or(Move::is_quiet);
+        let (alpha, beta) = (bounds.start, bounds.end);
 
         let mut head = match pv_move {
             Some(m) if moves.assume().contains(&m) => m,
@@ -1260,6 +1256,10 @@ impl<'a> Searcher<'a> {
             moves.rate(self, self.stack.pv.head());
 
             for depth in Depth::iter() {
+                if self.ctrl.enter(depth, &self.stack.pv) != Continue {
+                    return;
+                }
+
                 let mut reduction = 0.0;
                 let center = self.stack.pv.cast::<f32>();
                 let mut window = if self.stack.pv.head().is_some() {

@@ -126,8 +126,8 @@ impl TranspositionTable {
         let age = self.age.load(Relaxed);
         let len = self.entries.len().min(1000);
         let live = self.entries.iter().take(len).filter(|slot| {
-            let transposition = slot.load(Relaxed).peek();
-            transposition.is_some_and(|t| t.is_live(age))
+            let tpos = slot.load(Relaxed).peek();
+            tpos.is_some_and(|t| t.is_live(age))
         });
 
         live.count().cast::<f32>() / len.max(1).cast::<f32>()

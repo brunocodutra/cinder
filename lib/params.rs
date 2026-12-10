@@ -323,6 +323,7 @@ params! {
     move_rating_see: [1.0, 332.1789, -47.442364],
     aw_baseline: [0.00012207031, 4.6744747],
     aw_pv_stability: [1.0, 1.4],
+    aw_score_trend: [-1.25, 1.25],
     aw_stretch: [1.44, 1.43],
     aw_fl_lerp: [0.5361622],
     aw_fh_reduction: [1.0469723, 0.09269802, 2.8279958],

@@ -129,6 +129,12 @@ impl<'a> Active<'a> {
         self.last_pv.head() == pv.head() && pv.score() >= self.last_pv.score()
     }
 
+    /// The previous PV.
+    #[inline(always)]
+    pub fn last_pv(&self) -> Pv<1> {
+        self.last_pv
+    }
+
     /// Controls the flow when entering a new depth iteration.
     #[inline(always)]
     pub fn enter(&mut self, depth: Depth, pv: &Pv) -> ControlFlow {
@@ -321,6 +327,15 @@ impl<'a> LocalControl<'a> {
         match self {
             LocalControl::Active(ctrl) => ctrl.is_pv_stable(pv),
             LocalControl::Passive(_) => true,
+        }
+    }
+
+    /// The score of the PV at the previous depth entry.
+    #[inline(always)]
+    pub fn last_pv(&self) -> Pv<1> {
+        match self {
+            LocalControl::Active(ctrl) => ctrl.last_pv(),
+            LocalControl::Passive(_) => Pv::empty(Score::lower()),
         }
     }
 

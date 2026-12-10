@@ -5,12 +5,11 @@ use bytemuck::{Zeroable, fill_zeroes, zeroed};
 use derive_more::with_trait::{Debug, Deref, DerefMut, Display, Error};
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use futures::stream::{FusedStream, Stream, StreamExt};
-use std::debug_assert_matches;
 use std::ops::{Add, Mul, Range, Sub};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
-use std::{array, path::Path, pin::Pin, ptr::NonNull, slice, str::FromStr};
-use std::{cell::SyncUnsafeCell, hint::unreachable_unchecked, mem::MaybeUninit};
+use std::{array, debug_assert_matches, path::Path, pin::Pin, ptr::NonNull, slice, str::FromStr};
+use std::{cell::SyncUnsafeCell, cmp::Ordering, hint::unreachable_unchecked, mem::MaybeUninit};
 
 #[cfg(test)]
 use proptest::prelude::*;
@@ -1256,6 +1255,12 @@ impl<'a> Searcher<'a> {
             moves.rate(self, self.stack.pv.head());
 
             for depth in Depth::iter() {
+                let score_trend = if self.ctrl.last_pv().head().is_some() {
+                    self.ctrl.last_pv().cmp(&self.stack.pv.truncate())
+                } else {
+                    Ordering::Equal
+                };
+
                 let is_pv_stable = self.ctrl.is_pv_stable(&self.stack.pv);
                 if self.ctrl.enter(depth, &self.stack.pv) != Continue {
                     return;
@@ -1275,8 +1280,14 @@ impl<'a> Searcher<'a> {
                     center.powi(2).mul_add(gamma, delta) * scale
                 });
 
-                let mut lower = center - window;
-                let mut upper = center + window;
+                let (lower_scale, upper_scale) = match score_trend {
+                    Ordering::Greater => (-1.0, *Params::aw_score_trend(1)),
+                    Ordering::Less => (*Params::aw_score_trend(0), 1.0),
+                    Ordering::Equal => (-1.0, 1.0),
+                };
+
+                let mut lower = window.mul_add(lower_scale, center);
+                let mut upper = window.mul_add(upper_scale, center);
 
                 loop {
                     let (alpha, beta) = (lower.saturate(), upper.saturate());

@@ -123,9 +123,9 @@ impl ScoreBound {
         debug_assert!(bounds.start < bounds.end);
 
         if score >= bounds.end {
-            ScoreBound::Lower(score.relative_to_root(ply))
+            Self::lower_bound(score, ply)
         } else if score <= bounds.start {
-            ScoreBound::Upper(score.relative_to_root(ply))
+            Self::upper_bound(score, ply)
         } else {
             ScoreBound::Exact(score.relative_to_root(ply))
         }

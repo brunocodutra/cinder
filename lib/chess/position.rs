@@ -908,8 +908,10 @@ impl Position {
 
         if src.role() == Some(Pawn) || m.is_noisy() {
             self.board.halfmove = zeroed();
+            self.zobrists.halfmove = ZobristNumbers::halfmove(zeroed());
         } else {
             self.board.halfmove += 1;
+            self.zobrists.halfmove = ZobristNumbers::halfmove(self.board.halfmove);
         }
 
         if self.turn() == Color::Black {

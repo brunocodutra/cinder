@@ -457,7 +457,7 @@ impl<'a> Searcher<'a> {
     fn transposition(&self) -> Option<Transposition> {
         let pos = &self.stack.pos;
         let hm = pos.halfmove();
-        let zobrist = pos.zobrists().hash;
+        let zobrist = pos.zobrists().tt();
         let tpos = self.shared.tt.load(zobrist)?.downgrade(hm);
         tpos.best.is_none_or(|m| pos.is_legal(m)).then_some(tpos)
     }
@@ -525,7 +525,7 @@ impl<'a> Searcher<'a> {
 
         self.stack.pos.push(m);
         self.shared.vt.prefetch(self.stack.pos.zobrists().hash);
-        self.shared.tt.prefetch(self.stack.pos.zobrists().hash);
+        self.shared.tt.prefetch(self.stack.pos.zobrists().tt());
 
         RecursionGuard(self)
     }
@@ -691,7 +691,7 @@ impl<'a> Searcher<'a> {
 
         let best = (tail.score() > stand_pat).then_some(head);
         let tpos = Transposition::new(score, zeroed(), best, IS_PV || was_pv);
-        self.shared.tt.store(self.stack.pos.zobrists().hash, tpos);
+        self.shared.tt.store(self.stack.pos.zobrists().tt(), tpos);
         Ok(tail.transpose(head))
     }
 
@@ -768,7 +768,7 @@ impl<'a> Searcher<'a> {
                     let best = tpos.and_then(|t| t.best);
                     let depth = Params::tb_depth_bonus(0).add(depth).saturate();
                     let tpos = Transposition::new(score, depth, best, IS_PV || was_pv);
-                    self.shared.tt.store(self.stack.pos.zobrists().hash, tpos);
+                    self.shared.tt.store(self.stack.pos.zobrists().tt(), tpos);
                     return Ok(tpos.transpose(ply).truncate());
                 }
 
@@ -936,7 +936,7 @@ impl<'a> Searcher<'a> {
                         let depth = pc_depth.saturate();
                         let score = ScoreBound::lower_bound(pv.score(), ply);
                         let tpos = Transposition::new(score, depth, Some(m), IS_PV || was_pv);
-                        self.shared.tt.store(self.stack.pos.zobrists().hash, tpos);
+                        self.shared.tt.store(self.stack.pos.zobrists().tt(), tpos);
                         return if !pv.is_decisive() {
                             Ok(Pv::empty(pv.score() - pc_beta + beta))
                         } else {
@@ -1128,7 +1128,7 @@ impl<'a> Searcher<'a> {
 
         let score = ScoreBound::new(alpha..beta, tail.score(), ply);
         let tpos = Transposition::new(score, depth.saturate(), Some(head), IS_PV || was_pv);
-        self.shared.tt.store(self.stack.pos.zobrists().hash, tpos);
+        self.shared.tt.store(self.stack.pos.zobrists().tt(), tpos);
 
         if matches!(score, ScoreBound::Lower(_)) {
             self.update_history(depth, head, moves.assume());
@@ -1229,7 +1229,7 @@ impl<'a> Searcher<'a> {
 
         let score = ScoreBound::new(alpha..beta, tail.score(), zeroed());
         let tpos = Transposition::new(score, depth.saturate(), Some(head), true);
-        self.shared.tt.store(self.stack.pos.zobrists().hash, tpos);
+        self.shared.tt.store(self.stack.pos.zobrists().tt(), tpos);
 
         if matches!(score, ScoreBound::Lower(_)) {
             self.update_history(depth, head, moves.assume());

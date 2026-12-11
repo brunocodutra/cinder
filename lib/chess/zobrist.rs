@@ -1,10 +1,13 @@
-use crate::chess::{Castles, File, Piece, PieceTo, Square};
+use crate::chess::{Castles, File, Halfmove, Piece, PieceTo, Square};
 use crate::simd::*;
 use crate::util::{Key, Num};
 use bytemuck::{Pod, Zeroable, zeroed};
 
 /// A type representing a [`Position`]'s [zobrist hashes](`Zobrists`).
 pub type Zobrist = Key;
+
+const HALFMOVE_STRIDE: usize = 8;
+const HALFMOVE_BUCKETS: usize = Halfmove::MAX as usize / HALFMOVE_STRIDE + 1;
 
 #[derive(Debug, Clone, Copy, Zeroable, Pod)]
 #[repr(C)]
@@ -13,6 +16,7 @@ pub struct ZobristNumbers {
     castles: [u64; 16],
     en_passant: [u64; 8],
     turn: u64,
+    halfmove: [u64; HALFMOVE_BUCKETS],
 }
 
 /// Zobrist constants initialized using the [SplitMix64] PRNG.
@@ -33,6 +37,17 @@ const ZOBRIST: Aligned<ZobristNumbers> = const {
         i += 1;
     }
 
+    let mut i = numbers.len();
+    while i > 0 {
+        i -= 1;
+        let mut j = i;
+        while j > 0 {
+            j -= 1;
+            assert!(numbers[i] != numbers[j]);
+        }
+    }
+
+    zobrist.halfmove[0] = zobrist.halfmove[1];
     zobrist
 };
 
@@ -55,5 +70,11 @@ const impl ZobristNumbers {
     #[inline(always)]
     pub fn turn() -> Zobrist {
         Zobrist::new(ZOBRIST.turn)
+    }
+
+    #[inline(always)]
+    pub fn halfmove(hm: Halfmove) -> Zobrist {
+        let idx = hm.cast::<usize>() / HALFMOVE_STRIDE;
+        unsafe { Zobrist::new(*ZOBRIST.halfmove.get_unchecked(idx)) }
     }
 }

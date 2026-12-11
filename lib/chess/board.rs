@@ -18,6 +18,7 @@ pub struct Zobrists {
     pub major: Zobrist,
     pub white: Zobrist,
     pub black: Zobrist,
+    pub halfmove: Zobrist,
 }
 
 impl Zobrists {
@@ -26,6 +27,7 @@ impl Zobrists {
     pub fn new(board: &Board) -> Self {
         let mut zobrists = Zobrists {
             hash: ZobristNumbers::castling(board.castles),
+            halfmove: ZobristNumbers::halfmove(board.halfmove),
             ..Default::default()
         };
 
@@ -44,6 +46,14 @@ impl Zobrists {
         zobrists
     }
 
+    /// The key used to index the transposition table.
+    #[inline(always)]
+    #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
+    pub fn tt(&self) -> Zobrist {
+        self.hash ^ self.halfmove
+    }
+
+    /// Toggles hashes for a [`Piece`] on a [`Square`].
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
     pub fn xor(&mut self, sq: Square, p: Piece) {

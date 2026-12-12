@@ -74,14 +74,15 @@ struct LocalData {
 struct Stack {
     pv: Pv,
     pos: Evaluator,
-    nmr_min_ply: Ply,
-    nmr_prior: [u32; Ply::LEN],
+    ctx: [Option<MoveContext>; Ply::LEN],
     attention: Option<NonNull<Nodes>>,
     continuation: [Option<NonNull<PieceToHistory>>; Ply::LEN],
-    correction: [Option<NonNull<Correction<1>>>; Ply::LEN],
+    correction: [Option<NonNull<PieceToCorrection>>; Ply::LEN],
     killers: [Killers; Ply::LEN],
     value: [Value; Ply::LEN],
     cuts: [u32; Ply::LEN],
+    nmr_prior: [u32; Ply::LEN],
+    nmr_min_ply: Ply,
 }
 
 impl Stack {
@@ -90,14 +91,15 @@ impl Stack {
         Self {
             pv,
             pos,
-            nmr_min_ply: zeroed(),
-            nmr_prior: zeroed(),
+            ctx: [None; Ply::LEN],
             attention: zeroed(),
             continuation: zeroed(),
             correction: zeroed(),
             killers: zeroed(),
             value: zeroed(),
             cuts: zeroed(),
+            nmr_prior: zeroed(),
+            nmr_min_ply: zeroed(),
         }
     }
 
@@ -141,9 +143,16 @@ impl Stack {
 
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    fn correction(&self, i: usize) -> Option<NonNull<Correction<1>>> {
+    fn correction(&self, i: usize) -> Option<NonNull<PieceToCorrection>> {
         let idx = self.pos.ply().cast::<usize>().wrapping_sub(i);
         unsafe { *self.correction.get_unchecked(idx) }
+    }
+
+    #[inline(always)]
+    #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
+    fn move_context(&self, i: usize) -> Option<MoveContext> {
+        let idx = self.pos.ply().cast::<usize>().wrapping_sub(i);
+        unsafe { *self.ctx.get_unchecked(idx) }
     }
 }
 
@@ -376,15 +385,28 @@ impl<'a> Searcher<'a> {
         let ctx = CorrectionContext::new(pos, zbs.black);
         corrections.black.update(ctx, gradient);
 
-        for i in 0..ply.cast::<usize>().min(2) {
-            let key = self.stack.zobrists(i + 1).hash ^ zbs.hash;
+        if ply >= 1 {
+            let key = self.stack.zobrists(1).hash ^ zbs.hash;
             let ctx = CorrectionContext::new(pos, key);
             corrections.history.update(ctx, gradient);
         }
 
-        for i in 0..ply.cast::<usize>().min(2) {
-            let ctx = CorrectionContext::new(pos, ());
-            self.stack.correction(i + 1).update(ctx, gradient);
+        if ply >= 2 {
+            let key = self.stack.zobrists(2).hash ^ zbs.hash;
+            let ctx = CorrectionContext::new(pos, key);
+            corrections.history.update(ctx, gradient);
+        }
+
+        if ply >= 2 {
+            if let Some(ctx) = self.stack.move_context(1) {
+                self.stack.correction(2).update(ctx, gradient);
+            }
+        }
+
+        if ply >= 4 {
+            if let Some(ctx) = self.stack.move_context(1) {
+                self.stack.correction(4).update(ctx, gradient);
+            }
         }
     }
 
@@ -411,17 +433,32 @@ impl<'a> Searcher<'a> {
         let history = self.local.corrections.black.get(ctx);
         correction = Params::pieces_correction(0).mul_add(history, correction);
 
-        for i in 0..Params::history_correction(..).len().min(ply.cast()) {
-            let key = self.stack.zobrists(i + 1).hash ^ zbs.hash;
+        if ply >= 1 {
+            let key = self.stack.zobrists(1).hash ^ zbs.hash;
             let ctx = CorrectionContext::new(pos, key);
             let history = self.local.corrections.history.get(ctx);
-            correction = Params::history_correction(i).mul_add(history, correction);
+            correction = Params::history_correction(0).mul_add(history, correction);
         }
 
-        for i in 0..Params::continuation_correction(..).len().min(ply.cast()) {
-            let ctx = CorrectionContext::new(pos, ());
-            let history = self.stack.correction(i + 1).get(ctx);
-            correction = Params::continuation_correction(i).mul_add(history, correction);
+        if ply >= 2 {
+            let key = self.stack.zobrists(2).hash ^ zbs.hash;
+            let ctx = CorrectionContext::new(pos, key);
+            let history = self.local.corrections.history.get(ctx);
+            correction = Params::history_correction(1).mul_add(history, correction);
+        }
+
+        if ply >= 2 {
+            if let Some(ctx) = self.stack.move_context(1) {
+                let history = self.stack.correction(2).get(ctx);
+                correction = Params::continuation_correction(0).mul_add(history, correction);
+            }
+        }
+
+        if ply >= 4 {
+            if let Some(ctx) = self.stack.move_context(1) {
+                let history = self.stack.correction(4).get(ctx);
+                correction = Params::continuation_correction(1).mul_add(history, correction);
+            }
         }
 
         correction
@@ -508,18 +545,22 @@ impl<'a> Searcher<'a> {
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
     fn next(&mut self, m: Option<Move>) -> RecursionGuard<'_, 'a> {
         let ply = self.stack.pos.ply();
-
-        self.stack.continuation[ply] = match m {
+        self.stack.ctx[ply] = match m {
             None => None,
-            Some(m) => Some(NonNull::from_mut(
-                self.local.histories.continuation.get(&self.stack.pos, m),
+            Some(m) => Some(MoveContext::new(&self.stack.pos, m)),
+        };
+
+        self.stack.continuation[ply] = match self.stack.ctx[ply] {
+            None => None,
+            Some(ctx) => Some(NonNull::from_mut(
+                self.local.histories.continuation.get(ctx),
             )),
         };
 
-        self.stack.correction[ply] = match m {
+        self.stack.correction[ply] = match self.stack.ctx[ply] {
             None => None,
-            Some(m) => Some(NonNull::from_mut(
-                self.local.corrections.continuation.get(&self.stack.pos, m),
+            Some(ctx) => Some(NonNull::from_mut(
+                self.local.corrections.continuation.get(ctx),
             )),
         };
 

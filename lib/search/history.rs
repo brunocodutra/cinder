@@ -242,10 +242,7 @@ impl Default for ContinuationHistory {
 impl ContinuationHistory {
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    pub fn get(&mut self, pos: &Position, m: Move) -> &mut PieceToHistory {
-        let (wc, wt) = (m.whence(), m.whither());
-        let piece = pos[wc].piece().assume();
-        let attacked = !pos.attackers(wt).is_empty();
-        &mut self.0[m.is_quiet() as usize][piece][wt][attacked as usize]
+    pub fn get(&mut self, ctx: MoveContext) -> &mut PieceToHistory {
+        &mut self.0[ctx.is_quiet as usize][ctx.piece][ctx.whither][ctx.whither_attacked as usize]
     }
 }

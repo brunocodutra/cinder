@@ -1,5 +1,5 @@
-use crate::chess::{Butterfly, Color, Move, Position};
-use crate::search::{Graviton, Stat, Statistics};
+use crate::chess::{Color, PieceTo, Position};
+use crate::search::{Graviton, MoveContext, Stat, Statistics};
 use crate::util::{Binary, Bits, Num, Unsigned};
 use bytemuck::{Zeroable, zeroed};
 use derive_more::with_trait::Debug;
@@ -62,10 +62,38 @@ where
     }
 }
 
-/// Learned corrections to evaluation relative to historical [`Move`]s.
+/// Learned corrections to evaluation relative to a [`Move`] in piece-to form.
+#[derive(Debug, Zeroable)]
+#[debug("PieceToCorrection")]
+pub struct PieceToCorrection(PieceTo<Graviton>);
+
+impl Default for PieceToCorrection {
+    #[inline(always)]
+    fn default() -> Self {
+        zeroed()
+    }
+}
+
+impl Statistics<MoveContext> for PieceToCorrection {
+    type Stat = Graviton;
+
+    #[inline(always)]
+    #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
+    fn get(&self, ctx: MoveContext) -> <Self::Stat as Stat>::Value {
+        self.0[ctx.piece][ctx.whither].get()
+    }
+
+    #[inline(always)]
+    #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
+    fn update(&mut self, ctx: MoveContext, delta: <Self::Stat as Stat>::Value) {
+        self.0[ctx.piece][ctx.whither].update(delta);
+    }
+}
+
+/// Learned corrections to evaluation relative to historical move pairs.
 #[derive(Debug, Zeroable)]
 #[debug("ContinuationCorrection")]
-pub struct ContinuationCorrection([[Butterfly<[[Correction<1>; 2]; 2]>; 2]; 2]);
+pub struct ContinuationCorrection(PieceTo<PieceToCorrection>);
 
 impl Default for ContinuationCorrection {
     #[inline(always)]
@@ -77,10 +105,7 @@ impl Default for ContinuationCorrection {
 impl ContinuationCorrection {
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    pub fn get(&mut self, pos: &Position, m: Move) -> &mut Correction<1> {
-        let is_check = pos.is_check() as usize;
-        let (wc, wt) = (m.whence(), m.whither());
-        let attacked = [!pos.attackers(wc).is_empty(), !pos.attackers(wt).is_empty()];
-        &mut self.0[pos.turn()][is_check][wc][wt][attacked[0] as usize][attacked[1] as usize]
+    pub fn get(&mut self, ctx: MoveContext) -> &mut PieceToCorrection {
+        &mut self.0[ctx.piece][ctx.whither]
     }
 }

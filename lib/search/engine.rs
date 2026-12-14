@@ -156,6 +156,7 @@ struct Corrections {
 }
 
 #[derive(Debug, Zeroable)]
+#[cfg_attr(target_os = "linux", repr(align(2097152)))]
 struct LocalData {
     histories: Histories,
     corrections: Corrections,

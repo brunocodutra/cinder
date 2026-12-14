@@ -597,8 +597,7 @@ impl<'a> Searcher<'a> {
         }
 
         let (mut alpha, beta) = self.mdp(bounds);
-        let has_upcoming_repetition = self.stack.pos.has_upcoming_repetition();
-        if has_upcoming_repetition {
+        if self.stack.pos.has_upcoming_repetition() {
             alpha = alpha.max(Score::drawn());
         }
 
@@ -606,9 +605,11 @@ impl<'a> Searcher<'a> {
             return Ok(Pv::empty(alpha));
         }
 
-        let tpos = self.transposition();
         let correction = self.correction();
         self.stack.value[ply] = self.evaluate(correction);
+
+        // IMPORTANT: must come after evaluate due to memory latency.
+        let tpos = self.transposition();
         if !IS_PV && let Some(t) = tpos {
             let (lower, upper) = t.score.range(ply).into_inner();
             if upper <= alpha || lower >= beta {
@@ -730,8 +731,7 @@ impl<'a> Searcher<'a> {
         }
 
         let (mut alpha, beta) = self.mdp(bounds);
-        let has_upcoming_repetition = self.stack.pos.has_upcoming_repetition();
-        if has_upcoming_repetition {
+        if self.stack.pos.has_upcoming_repetition() {
             alpha = alpha.max(Score::drawn());
         }
 
@@ -739,9 +739,11 @@ impl<'a> Searcher<'a> {
             return Ok(Pv::empty(alpha));
         }
 
-        let tpos = self.transposition();
         let correction = self.correction();
         self.stack.value[ply] = self.evaluate(correction);
+
+        // IMPORTANT: must come after evaluate due to memory latency.
+        let tpos = self.transposition();
         if !IS_PV && self.stack.pos.halfmove().cast::<f32>() <= *Params::tt_cutoff_hm_limit(0) {
             if let Some(t) = tpos.filter(|t| t.depth.cast::<f32>() >= depth) {
                 let (lower, upper) = t.score.range(ply).into_inner();

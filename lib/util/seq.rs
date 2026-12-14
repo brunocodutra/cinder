@@ -218,7 +218,7 @@ const impl<T, M: [const] Memory<T, Capacity = ConstCapacity>> Seq<T, M> {
         let mut len = 0;
         while i < self.len() {
             if f(&self[i]) {
-                self.swap(len, i);
+                unsafe { self.swap_unchecked(len, i) };
                 len += 1;
             }
             i += 1;
@@ -604,6 +604,16 @@ mod tests {
 
         seq.truncate(n);
         assert_eq!(counter.load(Ordering::SeqCst), m.max(n) - n);
+    }
+
+    #[proptest]
+    fn retain_keeps_matching_elements(mut seq: StaticSeq<u32, 16>) {
+        seq.retain(|x| x % 2 == 0);
+
+        assert_eq!(
+            Vec::from_iter(seq.iter().copied()),
+            Vec::from_iter(seq.iter().copied().filter(|x| x % 2 == 0))
+        );
     }
 
     #[proptest]

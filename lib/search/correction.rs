@@ -3,6 +3,8 @@ use crate::search::{Graviton, MoveContext, Stat, Statistics};
 use crate::util::{Binary, Bits, Num, Unsigned};
 use bytemuck::{Zeroable, zeroed};
 use derive_more::with_trait::Debug;
+use std::cell::SyncUnsafeCell;
+use std::ptr::{NonNull, addr_of_mut};
 
 /// Learned corrections to evaluation relative to position structure.
 #[derive(Debug, Zeroable)]
@@ -91,21 +93,42 @@ impl Statistics<MoveContext> for PieceToCorrection {
 }
 
 /// Learned corrections to evaluation relative to historical move pairs.
-#[derive(Debug, Zeroable)]
+#[derive(Debug)]
 #[debug("ContinuationCorrection")]
-pub struct ContinuationCorrection(PieceTo<PieceToCorrection>);
+pub struct ContinuationCorrection(SyncUnsafeCell<PieceTo<PieceToCorrection>>);
+
+unsafe impl Zeroable for ContinuationCorrection {}
 
 impl Default for ContinuationCorrection {
     #[inline(always)]
     fn default() -> Self {
-        zeroed()
+        Self(SyncUnsafeCell::new(zeroed()))
     }
 }
 
 impl ContinuationCorrection {
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    pub fn get(&mut self, ctx: MoveContext) -> &mut PieceToCorrection {
-        &mut self.0[ctx.piece][ctx.whither]
+    pub fn get(&self, ctx: MoveContext) -> NonNull<PieceToCorrection> {
+        unsafe {
+            NonNull::new_unchecked(addr_of_mut!(
+                (*self.0.get())[ctx.piece as usize][ctx.whither as usize]
+            ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn continuation_correction_get_preserves_pointer() {
+        let pos = Position::default();
+        let correction = ContinuationCorrection::default();
+        let ctx = MoveContext::new(&pos, *pos.moves().iter().next().unwrap());
+        let ptr = correction.get(ctx);
+        correction.get(ctx);
+        unsafe { ptr.as_ptr().read() };
     }
 }

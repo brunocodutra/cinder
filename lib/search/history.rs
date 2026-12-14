@@ -40,8 +40,8 @@ pub struct MoveContext {
     pub whence: Square,
     pub whither: Square,
     pub is_quiet: bool,
-    pub whence_attacked: bool,
-    pub whither_attacked: bool,
+    pub whence_is_attacked: bool,
+    pub whither_is_attacked: bool,
 }
 
 impl MoveContext {
@@ -62,8 +62,8 @@ impl MoveContext {
             whence: wc,
             whither: wt,
             is_quiet: m.is_quiet(),
-            whence_attacked: !pos.attackers(wc).is_empty(),
-            whither_attacked: !pos.attackers(wt).is_empty(),
+            whence_is_attacked: !pos.attackers(wc).is_empty(),
+            whither_is_attacked: !pos.attackers(wt).is_empty(),
         }
     }
 }
@@ -86,14 +86,14 @@ impl ButterflyHistory {
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
     fn graviton_ref(&self, ctx: &MoveContext) -> &Graviton {
         &self.0[ctx.turn][ctx.is_check as usize][ctx.is_quiet as usize][ctx.whence][ctx.whither]
-            [ctx.whence_attacked as usize][ctx.whither_attacked as usize]
+            [ctx.whence_is_attacked as usize][ctx.whither_is_attacked as usize]
     }
 
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
     fn graviton_mut(&mut self, ctx: &MoveContext) -> &mut Graviton {
         &mut self.0[ctx.turn][ctx.is_check as usize][ctx.is_quiet as usize][ctx.whence][ctx.whither]
-            [ctx.whence_attacked as usize][ctx.whither_attacked as usize]
+            [ctx.whence_is_attacked as usize][ctx.whither_is_attacked as usize]
     }
 }
 
@@ -130,14 +130,14 @@ impl AttackerHistory {
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
     fn graviton_ref(&self, ctx: &MoveContext) -> &Graviton {
         &self.0[ctx.is_quiet as usize][ctx.their_king][ctx.piece][ctx.whither]
-            [ctx.whither_attacked as usize]
+            [ctx.whither_is_attacked as usize]
     }
 
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
     fn graviton_mut(&mut self, ctx: &MoveContext) -> &mut Graviton {
         &mut self.0[ctx.is_quiet as usize][ctx.their_king][ctx.piece][ctx.whither]
-            [ctx.whither_attacked as usize]
+            [ctx.whither_is_attacked as usize]
     }
 }
 
@@ -174,14 +174,14 @@ impl DefenderHistory {
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
     fn graviton_ref(&self, ctx: &MoveContext) -> &Graviton {
         &self.0[ctx.is_quiet as usize][ctx.our_king][ctx.piece][ctx.whither]
-            [ctx.whither_attacked as usize]
+            [ctx.whither_is_attacked as usize]
     }
 
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
     fn graviton_mut(&mut self, ctx: &MoveContext) -> &mut Graviton {
         &mut self.0[ctx.is_quiet as usize][ctx.our_king][ctx.piece][ctx.whither]
-            [ctx.whither_attacked as usize]
+            [ctx.whither_is_attacked as usize]
     }
 }
 
@@ -250,7 +250,7 @@ impl ContinuationHistory {
         unsafe {
             NonNull::new_unchecked(addr_of_mut!(
                 (*self.0.get())[ctx.is_quiet as usize][ctx.piece as usize][ctx.whither as usize]
-                    [ctx.whither_attacked as usize]
+                    [ctx.whither_is_attacked as usize]
             ))
         }
     }

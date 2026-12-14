@@ -95,7 +95,7 @@ impl Statistics<MoveContext> for PieceToCorrection {
 /// Learned corrections to evaluation relative to historical move pairs.
 #[derive(Debug)]
 #[debug("ContinuationCorrection")]
-pub struct ContinuationCorrection(SyncUnsafeCell<[[[PieceToCorrection; 64]; 6]; 2]>);
+pub struct ContinuationCorrection(SyncUnsafeCell<[[[[PieceToCorrection; 2]; 64]; 6]; 2]>);
 
 unsafe impl Zeroable for ContinuationCorrection {}
 
@@ -113,7 +113,7 @@ impl ContinuationCorrection {
         unsafe {
             NonNull::new_unchecked(addr_of_mut!(
                 (*self.0.get())[ctx.is_check as usize][ctx.piece.role() as usize]
-                    [ctx.whither as usize]
+                    [ctx.whither as usize][ctx.whither_is_attacked as usize]
             ))
         }
     }

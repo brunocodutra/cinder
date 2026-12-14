@@ -63,13 +63,13 @@ impl<const BYTES: ConstBytes<64>> Param<BYTES> {
     }
 }
 
-impl<const BYTES: ConstBytes<64>> Default for Param<BYTES> {
+const impl<const BYTES: ConstBytes<64>> Default for Param<BYTES> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<const BYTES: ConstBytes<64>> Deref for Param<BYTES> {
+const impl<const BYTES: ConstBytes<64>> Deref for Param<BYTES> {
     type Target = [f32];
 
     #[inline(always)]
@@ -111,7 +111,10 @@ impl<const BYTES: ConstBytes<64>> TryFrom<Box<[f32]>> for Param<BYTES> {
     }
 }
 
-static PARAMS: SyncUnsafeCell<Params> = SyncUnsafeCell::new(Params::new());
+const PARAMS: *mut Params = {
+    static STORAGE: SyncUnsafeCell<Params> = SyncUnsafeCell::new(Params::new());
+    STORAGE.get()
+};
 
 #[cfg(feature = "spsa")]
 impl Display for Params {
@@ -162,9 +165,8 @@ macro_rules! params {
         $(impl Params {
             /// This parameter's current value.
             #[inline(always)]
-            #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-            pub fn $name<R: SliceIndex<[f32]>>(idx: R) -> &'static R::Output {
-                unsafe { PARAMS.get().as_ref_unchecked().$name.get_unchecked(idx) }
+            pub const fn $name<R: [const] SliceIndex<[f32]>>(idx: R) -> &'static R::Output {
+                unsafe { PARAMS.as_ref_unchecked().$name.get_unchecked(idx) }
             }
         })*
 
@@ -175,7 +177,7 @@ macro_rules! params {
 
             /// Initializes the global params.
             pub const fn init(self) {
-                unsafe { *PARAMS.get().as_mut_unchecked() = self }
+                unsafe { *PARAMS.as_mut_unchecked() = self }
             }
 
             /// Perturb parameters in both positive and negative directions.
@@ -232,19 +234,19 @@ params! {
     tt_quality: [1.0, 2.0, 1.0],
     tt_relevance: [1.0, -4.0],
     tb_depth_bonus: [3.7417564],
-    iir_scalar: [-1.2102877, -0.16880709, -0.032057256],
-    iir_is_all: [-0.08760728, 0.0],
-    iir_is_cut: [-0.028823908],
+    iir_scalar: [-1.2102877, -0.25641435, -0.060881164],
+    iir_is_all: [0.0, 0.0],
+    iir_is_cut: [0.0],
     nmr_depth_limit: [2.7057242],
     nmr_prior_model: [1.6, -1.8],
-    nmr_margin_scalar: [12.03916, -0.259475, -0.845835, -4.0, -0.3331445],
+    nmr_margin_scalar: [12.03916, -0.259475, -1.69167, -4.0, -0.666289],
     nmr_margin_depth: [-0.000772, 0.03087, 0.02, -0.05],
-    nmr_margin_is_improving: [-0.845835, -0.1, -0.3],
+    nmr_margin_is_improving: [0.0, -0.1, -0.3],
     nmr_margin_prior: [-2.0, 0.05],
-    nmr_margin_cuts: [-0.3331445],
-    nmr_depth_scalar: [0.13366544, 0.14075977, 0.005],
+    nmr_margin_cuts: [0.0],
+    nmr_depth_scalar: [0.13366544, 0.14075977, 0.01],
     nmr_depth_margin: [0.0001, 0.0001],
-    nmr_depth_is_improving: [0.005],
+    nmr_depth_is_improving: [0.0],
     nmr_depth: [0.6283978],
     nmr_limit: [3.1927316],
     nmv_depth_limit: [16.0],
@@ -259,9 +261,9 @@ params! {
     razoring_depth: [7.881912],
     rfp_depth_limit: [11.987534],
     rfp_margin_corrplexity_model: [0.3, -3.6],
-    rfp_margin_scalar: [5.2, 10.478613, -6.4054923, 0.3],
+    rfp_margin_scalar: [5.2, 10.478613, -12.924341, 0.3],
     rfp_margin_depth: [1.3605858, -0.13562155, 0.02],
-    rfp_margin_is_improving: [-6.518849, 0.08],
+    rfp_margin_is_improving: [0.0, 0.08],
     rfp_margin_corrplexity: [0.004],
     rfp_lerp: [0.8],
     probcut_depth_limit: [5.0],
@@ -271,17 +273,17 @@ params! {
     sext_depth_bounds: [6.902374, 2.7317097],
     sext_margin_depth: [0.5819546, 0.41399035],
     sext_dominance_model: [0.11538522, -0.14604612],
-    sext_scalar: [0.1715122, -0.0035679415, -1.0300871, -0.90388316, 0.25694117, 0.33051008, 0.2918851, 0.26114494],
-    sext_is_quiet: [-0.0039923275, 0.0, 0.0, 0.23075992, -0.16186912, -0.16029952, 0.031177115],
-    sext_is_cut: [-1.0205399, 1.0555462, 0.34864467, 0.3608637, -0.46070123, 0.0],
-    sext_is_fh: [-0.84649605, 0.28167775, -0.45580506, 0.29369858, 0.0],
-    sext_is_singular: [0.23688765, 0.35781986, 0.28659067, 1.0109847],
-    sext_is_singular_cut: [0.35684198, -0.46207833, 1.2006514],
-    sext_is_singular_fh: [0.26747355, 1.1467329],
+    sext_scalar: [0.1715122, -0.007560269, -2.050627, -1.7503792, 0.49382883, 1.7546802, 1.4213257, 0.26114494],
+    sext_is_quiet: [0.0, 0.00001, 0.00001, 0.23075992, -0.16186912, -0.16029952, 0.031177115],
+    sext_is_cut: [0.0, 1.0555462, 0.0, 0.0, 0.0, 0.00001],
+    sext_is_fh: [0.0, 0.0, 0.0, 0.0, 0.00001],
+    sext_is_singular: [0.0, 0.0, 0.0, 1.0109847],
+    sext_is_singular_cut: [0.0, -1.3785846, 1.2006514],
+    sext_is_singular_fh: [0.0, 1.1467329],
     sext_dominance: [-0.5625563],
-    lmp_scalar: [1.6376399, 0.26472557, 0.98742265],
+    lmp_scalar: [1.6376399, 0.26472557, 1.9888761],
     lmp_depth: [0.0, 0.76364875],
-    lmp_is_improving: [1.0014535],
+    lmp_is_improving: [0.0],
     futility_depth_limit: [16.07704],
     futility_margin_quiescence: [56.39047],
     futility_margin_scalar: [59.174576, 11.180963],
@@ -294,21 +296,21 @@ params! {
     lmr_scalar: [0.24907432, 0.046417363, 0.061074838],
     lmr_index: [0.010666319, 0.29299894],
     lmr_depth: [0.04006693],
-    lmr_is_root: [-0.24448578, -0.49192807, -0.3655567, 0.045141406, -0.43116447, 0.0036023809],
-    lmr_not_root: [-0.4008434, -0.5773772, 0.062898904, 0.19030909, 0.14775996, 1.0775461, 0.010656108, -0.0044799107, -0.33210444, -0.08880723, -0.028926019, -0.048448376, -0.65708524, 0.59380776],
-    lmr_was_pv: [-0.5123212, -0.15551437, -0.018824667, -0.05319458, -0.08653981, 0.017366061, -0.24289724, -0.28404546, 0.028774716, -0.1611347, 0.048943225, 0.025008455, -0.20811394],
-    lmr_was_all: [0.0635758, 0.047968093, 0.0, -0.12361287, 0.11104315, 0.0, 0.13825157, -0.09841054, -0.008804401, -0.20745361, -0.10091524, 0.23915862],
-    lmr_is_all: [0.41152605, -0.18496946, 0.0, 0.40831336, 0.10596047, -0.33713007, -0.13166882, -0.026420828, -0.13107403, 0.13378447, 0.2223978],
-    lmr_was_cut: [0.5393799, 0.26456374, 0.0, -0.044784933, 0.06278028, -0.7920262, -0.11249478, -0.037586737, 0.00040844938, -0.16392933],
-    lmr_is_cut: [1.1552838, 0.13150175, -0.07468449, 0.09279424, -0.019651866, 0.15507536, 0.12043032, 0.33197924, 0.23989508],
-    lmr_is_fl: [0.11560304, 0.0, -0.07112941, 0.37922645, -0.110646926, -0.06893509, -0.106586814, 0.08510499],
-    lmr_is_fh: [0.43472904, -0.13687459, 0.13233626, 0.055728316, 0.14109333, -0.19427194, 0.01478708],
-    lmr_is_improving: [-0.27999866, 0.00806233, -0.07450902, 0.0, -0.18336098, 0.2225794],
-    lmr_was_quiet: [0.043718662, -0.024595564, 0.03203509, 0.026430141, -0.02578544],
-    lmr_is_quiet: [-0.34357354, 0.24099563, -0.24395007, 0.2308002],
-    lmr_is_check: [0.15503839, 0.14237787, 0.06726729],
-    lmr_gives_check: [-0.59647995, -0.2788818],
-    lmr_raised_alpha: [0.05579673],
+    lmr_is_root: [-0.24448578, -0.4482094, -0.7091302, 0.20017979, -1.0276444, 0.059399113],
+    lmr_not_root: [-0.4008434, -1.0896983, 0.12647471, 0.60183513, 0.68713987, 2.23283, 0.12625915, 0.43024912, -0.6121031, -0.04508857, -0.37249956, 0.10659001, -1.2535652, 0.6496045],
+    lmr_was_pv: [0.0, -0.15551437, -0.018824667, -0.05319458, -0.08653981, 0.017366061, -0.24289724, -0.28404546, 0.028774716, -0.1611347, 0.048943225, 0.025008455, -0.20811394],
+    lmr_was_all: [0.0, 0.047968093, 0.0, -0.12361287, 0.11104315, 0.0, 0.13825157, -0.09841054, -0.008804401, -0.20745361, -0.10091524, 0.23915862],
+    lmr_is_all: [0.0, -0.18496946, 0.0, 0.40831336, 0.10596047, -0.33713007, -0.13166882, -0.026420828, -0.13107403, 0.13378447, 0.2223978],
+    lmr_was_cut: [0.0, 0.26456374, 0.0, -0.044784933, 0.06278028, -0.7920262, -0.11249478, -0.037586737, 0.00040844938, -0.16392933],
+    lmr_is_cut: [0.0, 0.13150175, -0.07468449, 0.09279424, -0.019651866, 0.15507536, 0.12043032, 0.33197924, 0.23989508],
+    lmr_is_fl: [0.0, 0.0, -0.07112941, 0.37922645, -0.110646926, -0.06893509, -0.106586814, 0.08510499],
+    lmr_is_fh: [0.0, -0.13687459, 0.13233626, 0.055728316, 0.14109333, -0.19427194, 0.01478708],
+    lmr_is_improving: [0.0, 0.00806233, -0.07450902, 0.0, -0.18336098, 0.2225794],
+    lmr_was_quiet: [0.0, -0.024595564, 0.03203509, 0.026430141, -0.02578544],
+    lmr_is_quiet: [0.0, 0.24099563, -0.24395007, 0.2308002],
+    lmr_is_check: [0.0, 0.14237787, 0.06726729],
+    lmr_gives_check: [0.0, -0.2788818],
+    lmr_raised_alpha: [0.0],
     lmr_corrplexity_model: [0.27, -4.05],
     lmr_corrplexity: [-0.004],
     lmr_butterfly: [-0.87951344],

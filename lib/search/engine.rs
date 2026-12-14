@@ -597,9 +597,12 @@ impl<'a> Searcher<'a> {
     /// Computes the late move reduction.
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    fn lmr(depth: f32, index: f32) -> f32 {
+    fn lmr(depth: f32, index: usize) -> f32 {
+        #[expect(clippy::approx_constant)]
+        const LN: [f32; 256] = include!(concat!(env!("OUT_DIR"), "/ln.rs"));
+
         let depth = if depth > 0.0 { depth.ln() } else { 0.0 };
-        let index = if index > 0.0 { index.ln() } else { 0.0 };
+        let index = unsafe { *LN.get_unchecked(index) };
 
         convolve([
             (1.0, Params::lmr_scalar(..)),
@@ -1149,7 +1152,7 @@ impl<'a> Searcher<'a> {
                 }
             }
 
-            let mut lmr = Self::lmr(depth, index.cast());
+            let mut lmr = Self::lmr(depth, index);
             let lmr_depth = (depth - lmr).max(0.0);
 
             if !is_check && !gives_direct_check && !tail.is_losing() {
@@ -1297,7 +1300,7 @@ impl<'a> Searcher<'a> {
             self.stack.attention = self.ctrl.attention(m);
 
             let pos = &self.stack.pos;
-            let mut lmr = Self::lmr(depth, index.cast());
+            let mut lmr = Self::lmr(depth, index);
 
             let correction = correction.abs();
             let gamma = *Params::lmr_corrplexity_model(0);

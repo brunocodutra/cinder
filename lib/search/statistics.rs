@@ -1,4 +1,4 @@
-use crate::util::{Assume, Float, Num};
+use crate::util::{Assume, Float, FloatRepr, Num};
 use bytemuck::{NoUninit, Zeroable, zeroed};
 use derive_more::with_trait::Debug;
 use std::ptr::NonNull;
@@ -124,7 +124,7 @@ impl<T: Stat> Stat for NonNull<T> {
 #[repr(transparent)]
 pub struct Graviton(f32);
 
-const unsafe impl Num for Graviton {
+unsafe impl Num for Graviton {
     type Repr = f32;
     const MIN: Self::Repr = -Self::MAX;
     const MAX: Self::Repr = 1.0;
@@ -142,7 +142,7 @@ impl Stat for Graviton {
 
     #[inline(always)]
     fn update(&mut self, delta: Self::Value) {
-        self.0 += delta.abs().mul_add(-self.0, delta);
+        self.0 += delta.abs().fma(-self.0, delta);
         self.0 = self.0.clip(Self::MIN, Self::MAX);
     }
 }

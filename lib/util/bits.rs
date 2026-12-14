@@ -145,14 +145,14 @@ const impl<T: [const] Unsigned, U: [const] Unsigned, const W: u32> Shr<U> for Bi
 
     #[inline(always)]
     fn shr(self, rhs: U) -> Self::Output {
-        Self(self.0.shr(rhs.saturate()))
+        Self(self.0.shr(rhs.cast::<u32>()))
     }
 }
 
 const impl<T: [const] Unsigned, U: [const] Unsigned, const W: u32> ShrAssign<U> for Bits<T, W> {
     #[inline(always)]
     fn shr_assign(&mut self, rhs: U) {
-        self.0.shr_assign(rhs.saturate());
+        *self = *self >> rhs;
     }
 }
 
@@ -237,5 +237,17 @@ mod tests {
     fn not_inverts_bits(b: Bits<u8, 5>) {
         assert_ne!((!b).get(), !b.get());
         assert_eq!((!b).get(), !b.get() & ones::<u8>(5));
+    }
+
+    #[proptest]
+    fn shr_discards_low_bits(b: Bits<u16, 16>, #[strategy(..16u16)] i: u16) {
+        assert_eq!(b >> i, Bits::new(b.get() >> u32::from(i)));
+    }
+
+    #[proptest]
+    fn shr_assign_discards_low_bits(a: Bits<u16, 16>, #[strategy(..16u16)] i: u16) {
+        let mut x = a;
+        x >>= i;
+        assert_eq!(x, Bits::new(a.get() >> u32::from(i)));
     }
 }

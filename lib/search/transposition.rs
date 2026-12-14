@@ -1,6 +1,6 @@
 use crate::chess::{Halfmove, Move, Ply};
 use crate::search::{Depth, Line, Pv};
-use crate::util::{Binary, Bits, Int, Num};
+use crate::util::{Binary, Bits, FloatRepr, Int, Num};
 use crate::{nnue::Score, params::Params};
 use bytemuck::{NoUninit, Zeroable, zeroed};
 use std::ops::{Range, RangeInclusive};
@@ -47,7 +47,7 @@ impl Binary for Age {
 #[repr(transparent)]
 pub struct Quality(f32);
 
-const unsafe impl Num for Quality {
+unsafe impl Num for Quality {
     type Repr = f32;
     const MIN: Self::Repr = -f32::MAX;
     const MAX: Self::Repr = f32::MAX;
@@ -77,7 +77,7 @@ impl PartialOrd for Quality {
 #[repr(transparent)]
 pub struct Relevance(f32);
 
-const unsafe impl Num for Relevance {
+unsafe impl Num for Relevance {
     type Repr = f32;
     const MIN: Self::Repr = -f32::MAX;
     const MAX: Self::Repr = f32::MAX;
@@ -291,9 +291,9 @@ impl Transposition {
         let is_exact = matches!(self.score, ScoreBound::Exact(_));
 
         let mut score = 0.0;
-        score = Params::tt_quality(0).mul_add(self.depth.cast(), score);
-        score = Params::tt_quality(1).mul_add(self.was_pv.cast(), score);
-        score = Params::tt_quality(2).mul_add(is_exact.cast(), score);
+        score = Params::tt_quality(0).fma(self.depth.cast(), score);
+        score = Params::tt_quality(1).fma(self.was_pv.cast(), score);
+        score = Params::tt_quality(2).fma(is_exact.cast(), score);
         Quality::new(score)
     }
 
@@ -301,8 +301,8 @@ impl Transposition {
     #[inline(always)]
     pub fn relevance(self, age: Age) -> Relevance {
         let mut score = 0.0;
-        score = Params::tt_relevance(0).mul_add(self.depth.cast(), score);
-        score = Params::tt_relevance(1).mul_add(self.age.distance(age).cast(), score);
+        score = Params::tt_relevance(0).fma(self.depth.cast(), score);
+        score = Params::tt_relevance(1).fma(self.age.distance(age).cast(), score);
         Relevance::new(score)
     }
 }

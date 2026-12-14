@@ -242,21 +242,19 @@ macro_rules! impl_num_for {
 
             #[inline(always)]
             fn cast<N: NumRepr>(self) -> N {
-                if !N::IS_FLOAT && size_of::<N>() == size_of::<Self>() {
-                    unsafe { transmute_copy(&self) }
-                } else if N::IS_FLOAT {
+                if N::IS_FLOAT {
                     match size_of::<N>() {
-                        4 => (self as f32).cast(),
-                        8 => (self as f64).cast(),
+                        4 => unsafe { transmute_copy(&(self as f32)) },
+                        8 => unsafe { transmute_copy(&(self as f64)) },
                         _ => unsafe { unreachable_unchecked() },
                     }
                 } else {
                     match size_of::<N>() {
-                        1 => (self as u8).cast(),
-                        2 => (self as u16).cast(),
-                        4 => (self as u32).cast(),
-                        8 => (self as u64).cast(),
-                        16 => (self as u128).cast(),
+                        1 => unsafe { transmute_copy(&(self as u8)) },
+                        2 => unsafe { transmute_copy(&(self as u16)) },
+                        4 => unsafe { transmute_copy(&(self as u32)) },
+                        8 => unsafe { transmute_copy(&(self as u64)) },
+                        16 => unsafe { transmute_copy(&(self as u128)) },
                         _ => unsafe { unreachable_unchecked() },
                     }
                 }
@@ -268,7 +266,8 @@ macro_rules! impl_num_for {
 
                 if (N::MIN..=N::MAX).contains(&i)
                     && i.cast::<Self>() == self
-                    && (i < zeroed()) == (self < zeroed())
+                    && (Self::Repr::IS_SIGNED == N::Repr::IS_SIGNED
+                        || (i < zeroed()) == (self < zeroed()))
                 {
                     Some(N::new(i))
                 } else {
@@ -424,6 +423,30 @@ mod tests {
 
     const unsafe impl Int for Digit {}
 
+    #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+    #[repr(transparent)]
+    struct Negative(<Negative as Num>::Repr);
+
+    unsafe impl Num for Negative {
+        type Repr = i8;
+        const MIN: Self::Repr = -100;
+        const MAX: Self::Repr = -1;
+    }
+
+    unsafe impl Int for Negative {}
+
+    #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+    #[repr(transparent)]
+    struct Positive(<Positive as Num>::Repr);
+
+    unsafe impl Num for Positive {
+        type Repr = i8;
+        const MIN: Self::Repr = 1;
+        const MAX: Self::Repr = 100;
+    }
+
+    unsafe impl Int for Positive {}
+
     #[proptest]
     fn int_can_be_cast_from_repr(#[strategy(1u16..10)] i: u16) {
         assert_eq!(Digit::new(i).get(), i);
@@ -523,39 +546,102 @@ mod tests {
     #[proptest]
     fn primitive_can_be_cast(i: i16) {
         assert_eq!(i.cast::<u8>(), i as u8);
-        assert_eq!(i.cast::<i8>(), i as i8);
-
+        assert_eq!(i.cast::<u16>(), i as u16);
         assert_eq!(i.cast::<u32>(), i as u32);
+        assert_eq!(i.cast::<u64>(), i as u64);
+        assert_eq!(i.cast::<u128>(), i as u128);
+
+        assert_eq!(i.cast::<i8>(), i as i8);
+        assert_eq!(i.cast::<i16>(), i);
         assert_eq!(i.cast::<i32>(), i as i32);
+        assert_eq!(i.cast::<i64>(), i as i64);
+        assert_eq!(i.cast::<i128>(), i as i128);
+
+        assert_eq!(i.cast::<f32>(), i as f32);
+        assert_eq!(i.cast::<f64>(), i as f64);
 
         assert_eq!(i.cast::<u8>().cast::<i32>(), i as u8 as i32);
         assert_eq!(i.cast::<i8>().cast::<u32>(), i as i8 as u32);
 
         assert_eq!(i.cast::<u32>().cast::<i8>(), i as u32 as i8);
         assert_eq!(i.cast::<i32>().cast::<u8>(), i as i32 as u8);
-
-        assert_eq!(i.cast::<f32>(), i as f32);
-        assert_eq!(i.cast::<f64>(), i as f64);
     }
 
     #[proptest]
-    fn primitive_can_be_converted(#[strategy(256u16..)] i: u16) {
-        assert_eq!(i.convert::<u8>(), None);
-        assert_eq!(i.convert::<i8>(), None);
+    fn primitive_can_be_converted(i: u16) {
+        assert_eq!(i.convert::<u8>(), u8::try_from(i).ok());
+        assert_eq!(i.convert::<i8>(), i8::try_from(i).ok());
+        assert_eq!(i.convert::<u16>(), Some(i));
+        assert_eq!(i.convert::<i16>(), i16::try_from(i).ok());
+        assert_eq!(i.convert::<u32>(), Some(u32::from(i)));
 
-        assert_eq!(i.convert::<u32>(), Some(i.into()));
-        assert_eq!(i.convert::<i32>(), Some(i.into()));
+        assert_eq!(i.convert::<f32>(), Some(f32::from(i)));
+        assert_eq!(i.convert::<f64>(), Some(f64::from(i)));
+    }
 
-        assert_eq!(i.convert::<f32>(), Some(i.into()));
-        assert_eq!(i.convert::<f64>(), Some(i.into()));
+    #[proptest]
+    fn primitive_can_be_converted_from_signed(i: i16) {
+        assert_eq!(i.convert::<u8>(), u8::try_from(i).ok());
+        assert_eq!(i.convert::<i8>(), i8::try_from(i).ok());
+        assert_eq!(i.convert::<i32>(), Some(i32::from(i)));
+
+        assert_eq!(i.convert::<f32>(), Some(f32::from(i)));
+    }
+
+    #[proptest]
+    fn primitive_can_be_converted_from_wide(i: u128) {
+        assert_eq!(i.convert::<i8>(), i8::try_from(i).ok());
+        assert_eq!(i.convert::<i128>(), i128::try_from(i).ok());
+        assert_eq!(i.convert::<Negative>(), None);
+
+        assert_eq!(
+            i.convert::<Positive>(),
+            (Positive::MIN as u128..=Positive::MAX as u128)
+                .contains(&i)
+                .then(|| Positive::new(i as i8))
+        );
+
+        assert_eq!(
+            i.convert::<f32>(),
+            (i == i as f32 as u128).then_some(i as f32)
+        );
     }
 
     #[proptest]
     fn primitive_can_be_converted_with_saturation(i: u16) {
         assert_eq!(i.saturate::<i8>(), i.min(i8::MAX as u16) as i8);
+        assert_eq!(i.saturate::<i16>(), i.min(i16::MAX as u16) as i16);
         assert_eq!(i.saturate::<u32>(), u32::from(i));
         assert_eq!(i.saturate::<f32>(), f32::from(i));
         assert_eq!(i.saturate::<f64>(), f64::from(i));
+    }
+
+    #[proptest]
+    fn primitive_can_be_converted_with_saturation_from_signed(i: i16) {
+        assert_eq!(i.saturate::<u16>(), i.max(0) as u16);
+        assert_eq!(
+            i.saturate::<i8>(),
+            i.clamp(i8::MIN as i16, i8::MAX as i16) as i8
+        );
+        assert_eq!(i.saturate::<i32>(), i32::from(i));
+        assert_eq!(i.saturate::<f32>(), f32::from(i));
+
+        assert_eq!(
+            i.saturate::<Negative>(),
+            Negative::new(i.clamp(Negative::MIN as i16, Negative::MAX as i16) as i8)
+        );
+
+        assert_eq!(
+            i.saturate::<Positive>(),
+            Positive::new(i.clamp(Positive::MIN as i16, Positive::MAX as i16) as i8)
+        );
+    }
+
+    #[proptest]
+    fn primitive_can_be_converted_with_saturation_from_byte(i: u8) {
+        assert_eq!(i.saturate::<u8>(), i);
+        assert_eq!(i.saturate::<i8>(), i.min(i8::MAX as u8) as i8);
+        assert_eq!(i.saturate::<u16>(), u16::from(i));
     }
 
     #[proptest]

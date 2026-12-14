@@ -79,7 +79,7 @@ struct Stack {
     continuation: [Option<NonNull<PieceToHistory>>; Ply::LEN],
     correction: [Option<NonNull<PieceToCorrection>>; Ply::LEN],
     killers: [Killers; Ply::LEN],
-    value: [Value; Ply::LEN],
+    eval: [f32; Ply::LEN],
     cuts: [u32; Ply::LEN],
     nmr_prior: [u32; Ply::LEN],
     nmr_min_ply: Ply,
@@ -96,7 +96,7 @@ impl Stack {
             continuation: zeroed(),
             correction: zeroed(),
             killers: zeroed(),
-            value: zeroed(),
+            eval: zeroed(),
             cuts: zeroed(),
             nmr_prior: zeroed(),
             nmr_min_ply: zeroed(),
@@ -106,14 +106,14 @@ impl Stack {
     /// A measure for how much the position is improving.
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    fn improvement(&self) -> Score {
+    fn improvement(&self) -> f32 {
         let ply = self.pos.ply();
         if self.pos.is_check() {
             zeroed()
         } else if ply >= 2 && !self.pos[ply - 2].is_check() {
-            self.value(0) - self.value(2)
+            self.eval(0) - self.eval(2)
         } else if ply >= 4 && !self.pos[ply - 4].is_check() {
-            self.value(0) - self.value(4)
+            self.eval(0) - self.eval(4)
         } else {
             zeroed()
         }
@@ -128,10 +128,9 @@ impl Stack {
 
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    fn value(&self, i: usize) -> Score {
+    fn eval(&self, i: usize) -> f32 {
         let idx = self.pos.ply().cast::<usize>().wrapping_sub(i);
-        // IMPORTANT: widen to Score to avoid mate blindness!
-        unsafe { Score::new(self.value.get_unchecked(idx).get()) }
+        unsafe { *self.eval.get_unchecked(idx) }
     }
 
     #[inline(always)]
@@ -204,29 +203,29 @@ impl MovePicker {
 
             let ctx = MoveContext::new_with(&ctx, pos, m);
             let history = searcher.local.histories.attacker.get(ctx);
-            rating = Params::move_rating_history(0).mul_add(history, rating);
+            rating = Params::move_rating_history(0).fma(history, rating);
             let history = searcher.local.histories.defender.get(ctx);
-            rating = Params::move_rating_history(1).mul_add(history, rating);
+            rating = Params::move_rating_history(1).fma(history, rating);
             let history = searcher.local.histories.butterfly.get(ctx);
-            rating = Params::move_rating_history(2).mul_add(history, rating);
+            rating = Params::move_rating_history(2).fma(history, rating);
 
             let role = m.promotion().unwrap_or_else(|| ctx.piece.role());
             let gives_check = pos.gives_direct_check(role, ctx.whence, ctx.whither);
-            rating = Params::move_rating_gives_check(0).mul_add(gives_check.cast(), rating);
-            rating = Params::move_rating_is_killer(0).mul_add(killer.contains(m).cast(), rating);
+            rating = Params::move_rating_gives_check(0).fma(gives_check.cast(), rating);
+            rating = Params::move_rating_is_killer(0).fma(killer.contains(m).cast(), rating);
 
             if ctx.is_quiet {
                 let history = continuation1.get(ctx);
-                rating = Params::move_rating_continuation(0).mul_add(history, rating);
+                rating = Params::move_rating_continuation(0).fma(history, rating);
                 let history = continuation2.get(ctx);
-                rating = Params::move_rating_continuation(1).mul_add(history, rating);
+                rating = Params::move_rating_continuation(1).fma(history, rating);
                 let history = continuation4.get(ctx);
-                rating = Params::move_rating_continuation(3).mul_add(history, rating);
+                rating = Params::move_rating_continuation(3).fma(history, rating);
             } else {
                 let gamma = *Params::move_rating_see(0);
                 let delta = *Params::move_rating_see(1);
                 if pos.is_gaining(m, *Params::move_rating_see(2)) {
-                    rating += gamma.mul_add(pos.gain(m), delta);
+                    rating += gamma.fma(pos.gain(m), delta);
                 }
             }
 
@@ -309,7 +308,7 @@ impl<'a> Searcher<'a> {
 
         let gamma = *Params::history_bonus(0);
         let delta = *Params::history_bonus(1);
-        let bonus = depth.mul_add(gamma, delta).clip(
+        let bonus = depth.fma(gamma, delta).clip(
             *Params::history_bonus_limits(0),
             *Params::history_bonus_limits(1),
         );
@@ -325,7 +324,7 @@ impl<'a> Searcher<'a> {
 
         let gamma = *Params::history_malus(0);
         let delta = *Params::history_malus(1);
-        let malus = depth.mul_add(gamma, delta).clip(
+        let malus = depth.fma(gamma, delta).clip(
             *Params::history_malus_limits(0),
             *Params::history_malus_limits(1),
         );
@@ -358,8 +357,7 @@ impl<'a> Searcher<'a> {
     fn update_correction(&mut self, depth: f32, score: ScoreBound) {
         let pos = &self.stack.pos;
         let (ply, zbs) = (pos.ply(), pos.zobrists());
-        let diff = score.bound(ply) - self.stack.value(0);
-        let error = depth * diff.cast::<f32>();
+        let error = depth * (score.bound(ply).cast::<f32>() - self.stack.eval(0));
 
         let gradient = error
             .mul(*Params::correction_gradient(0))
@@ -413,30 +411,30 @@ impl<'a> Searcher<'a> {
         let black = self.local.corrections.black.get(ctx);
 
         let mut correction = 0.0;
-        correction = Params::pawns_correction(0).mul_add(pawns, correction);
-        correction = Params::minor_correction(0).mul_add(minor, correction);
-        correction = Params::major_correction(0).mul_add(major, correction);
-        correction = Params::pieces_correction(0).mul_add(white, correction);
-        correction = Params::pieces_correction(0).mul_add(black, correction);
+        correction = Params::pawns_correction(0).fma(pawns, correction);
+        correction = Params::minor_correction(0).fma(minor, correction);
+        correction = Params::major_correction(0).fma(major, correction);
+        correction = Params::pieces_correction(0).fma(white, correction);
+        correction = Params::pieces_correction(0).fma(black, correction);
 
         if ply >= 2 {
             let ctx = CorrectionContext::new(pos, self.stack.zobrists(1).hash ^ zbs.hash);
             let history1 = self.local.corrections.history.get(ctx);
             let ctx = CorrectionContext::new(pos, self.stack.zobrists(2).hash ^ zbs.hash);
             let history2 = self.local.corrections.history.get(ctx);
-            correction = Params::history_correction(0).mul_add(history1, correction);
-            correction = Params::history_correction(1).mul_add(history2, correction);
+            correction = Params::history_correction(0).fma(history1, correction);
+            correction = Params::history_correction(1).fma(history2, correction);
         } else if ply >= 1 {
             let ctx = CorrectionContext::new(pos, self.stack.zobrists(1).hash ^ zbs.hash);
             let history1 = self.local.corrections.history.get(ctx);
-            correction = Params::history_correction(0).mul_add(history1, correction);
+            correction = Params::history_correction(0).fma(history1, correction);
         }
 
         if let Some(ctx) = self.stack.ctx(1) {
             let continuation2 = self.stack.correction(2).get(ctx);
             let continuation4 = self.stack.correction(4).get(ctx);
-            correction = Params::continuation_correction(0).mul_add(continuation2, correction);
-            correction = Params::continuation_correction(1).mul_add(continuation4, correction);
+            correction = Params::continuation_correction(0).fma(continuation2, correction);
+            correction = Params::continuation_correction(1).fma(continuation4, correction);
         }
 
         correction
@@ -444,7 +442,7 @@ impl<'a> Searcher<'a> {
 
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    fn evaluate(&mut self, correction: f32) -> Value {
+    fn evaluate(&mut self, correction: f32) -> f32 {
         let zobrist = self.stack.pos.zobrists().hash;
         let value = self.shared.vt.load(zobrist).unwrap_or_else(|| {
             let value = self.stack.pos.evaluate().saturate();
@@ -464,7 +462,8 @@ impl<'a> Searcher<'a> {
         let halfmoves = pos.halfmove().cast::<f32>() / Halfmove::MAX.cast::<f32>();
         let mut scale = halfmoves.lerp(*Params::halfmove_scaling(0), *Params::halfmove_scaling(1));
         scale *= material.lerp(*Params::material_scaling(0), *Params::material_scaling(1));
-        scale.mul_add(value.cast(), correction).saturate()
+        let eval = scale.fma(value.cast(), correction);
+        eval.clip(Value::MIN.cast(), Value::MAX.cast())
     }
 
     #[inline(always)]
@@ -607,7 +606,8 @@ impl<'a> Searcher<'a> {
         }
 
         let correction = self.correction();
-        self.stack.value[ply] = self.evaluate(correction);
+        let eval = self.evaluate(correction);
+        self.stack.eval[ply] = eval;
 
         // IMPORTANT: must come after evaluate due to memory latency.
         let tpos = self.transposition();
@@ -618,7 +618,7 @@ impl<'a> Searcher<'a> {
             }
         }
 
-        let value = self.stack.value(0);
+        let value: Score = eval.saturate();
         let is_check = self.stack.pos.is_check();
         let stand_pat = match tpos {
             _ if is_check => Score::lower(),
@@ -671,8 +671,8 @@ impl<'a> Searcher<'a> {
             let role = m.promotion().unwrap_or_else(|| pos[wc].role().assume());
             let gives_direct_check = pos.gives_direct_check(role, wc, wt);
             if !is_check && !gives_direct_check && !tail.is_losing() {
-                let delta = alpha - value;
-                let margin = delta.cast::<f32>() - Params::futility_margin_quiescence(0);
+                let delta = alpha.cast::<f32>() - eval;
+                let margin = delta - Params::futility_margin_quiescence(0);
                 if margin >= 0.0 && !pos.is_gaining(m, margin) {
                     continue;
                 }
@@ -743,7 +743,8 @@ impl<'a> Searcher<'a> {
         }
 
         let correction = self.correction();
-        self.stack.value[ply] = self.evaluate(correction);
+        let eval = self.evaluate(correction);
+        self.stack.eval[ply] = eval;
 
         // IMPORTANT: must come after evaluate due to memory latency.
         let tpos = self.transposition();
@@ -756,7 +757,7 @@ impl<'a> Searcher<'a> {
             }
         }
 
-        let value = self.stack.value(0);
+        let value: Score = eval.saturate();
         let is_check = self.stack.pos.is_check();
         let stand_pat = match tpos {
             _ if is_check => Score::lower(),
@@ -785,7 +786,7 @@ impl<'a> Searcher<'a> {
                 let (lower, upper) = score.range(ply).into_inner();
                 if lower >= upper || upper <= alpha || lower >= beta {
                     let best = tpos.and_then(|t| t.best);
-                    let depth = Params::tb_depth_bonus(0).add(depth).saturate();
+                    let depth = Params::tb_depth_bonus(0).add(depth).truncate();
                     let tpos = Transposition::new(score, depth, best, IS_PV || was_pv);
                     self.shared.tt.store(self.stack.pos.zobrists().tt(), tpos);
                     return Ok(tpos.transpose(ply).truncate());
@@ -811,7 +812,7 @@ impl<'a> Searcher<'a> {
 
         let depth = depth.max(1.0);
         let alpha = alpha.max(lower);
-        let is_improving = self.stack.improvement() > 0;
+        let is_improving = self.stack.improvement() > 0.0;
         if !IS_PV && !is_check {
             if alpha.get().abs() < 1000 && depth < *Params::razoring_depth_limit(0) {
                 let margin = convolve([
@@ -819,7 +820,7 @@ impl<'a> Searcher<'a> {
                     (depth, Params::razoring_depth(..)),
                 ]);
 
-                if value + margin.cast::<i16>() <= alpha {
+                if eval + margin <= alpha.cast::<f32>() {
                     let pv = self.qnw(beta, false)?;
                     if pv <= alpha {
                         return Ok(pv.truncate());
@@ -831,7 +832,7 @@ impl<'a> Searcher<'a> {
                 let correction = correction.abs();
                 let gamma = *Params::rfp_margin_corrplexity_model(0);
                 let delta = *Params::rfp_margin_corrplexity_model(1);
-                let corrplexity = correction * correction.mul_add(gamma, delta).sigmoid();
+                let corrplexity = correction * correction.fma(gamma, delta).sigmoid();
 
                 let margin = convolve([
                     (1.0, Params::rfp_margin_scalar(..)),
@@ -840,8 +841,8 @@ impl<'a> Searcher<'a> {
                     (corrplexity, Params::rfp_margin_corrplexity(..)),
                 ]);
 
-                if value - margin.max(0.0).cast::<i16>() >= beta {
-                    let blended = Params::rfp_lerp(0).lerp(beta.cast(), value.cast());
+                if eval - margin.max(0.0) >= beta.cast::<f32>() {
+                    let blended = Params::rfp_lerp(0).lerp(beta.cast(), eval.cast());
                     return Ok(Pv::empty(blended.saturate()));
                 }
             }
@@ -873,7 +874,7 @@ impl<'a> Searcher<'a> {
                     let gamma = *Params::nmr_prior_model(0);
                     let delta = *Params::nmr_prior_model(1);
                     let prior = self.stack.nmr_prior[ply].cast::<f32>();
-                    let prior = prior.mul_add(gamma, delta).sigmoid();
+                    let prior = prior.fma(gamma, delta).sigmoid();
                     let cuts = self.stack.cuts[ply + 1] < 2;
 
                     let margin = convolve([
@@ -892,8 +893,8 @@ impl<'a> Searcher<'a> {
                             (is_improving.cast(), Params::nmr_depth_is_improving(..)),
                         ]);
 
-                        let nmr_depth = Params::nmr_depth(0)
-                            .mul_add(depth, -reduction.min(*Params::nmr_limit(0)));
+                        let nmr_depth =
+                            Params::nmr_depth(0).fma(depth, -reduction.min(*Params::nmr_limit(0)));
 
                         let pv = -self.next(None).nw(nmr_depth - 1.0, -beta + 1, false)?;
                         if pv >= beta && !pv.is_winning() {
@@ -904,8 +905,8 @@ impl<'a> Searcher<'a> {
 
                             let gamma = *Params::nmv_draft(0);
                             let delta = *Params::nmv_draft(1);
-                            let draft = nmr_depth.mul_add(gamma, delta);
-                            self.stack.nmr_min_ply = ply + draft.saturate::<i16>();
+                            let draft = nmr_depth.fma(gamma, delta);
+                            self.stack.nmr_min_ply = ply + draft.truncate::<i16>();
                             let verified = self.nw(nmr_depth - 1.0, beta, false);
                             self.stack.nmr_min_ply = zeroed();
 
@@ -926,21 +927,22 @@ impl<'a> Searcher<'a> {
         if is_cut && !is_check && !beta.is_decisive() && depth >= *Params::probcut_depth_limit(0) {
             let gamma = *Params::probcut_depth_is_improving(0);
             let delta = *Params::probcut_depth_is_improving(1);
-            let pc_depth = depth + gamma.mul_add(is_improving.cast(), delta);
+            let pc_depth = depth + gamma.fma(is_improving.cast(), delta);
 
             let gamma = *Params::probcut_margin_is_improving(0);
             let delta = *Params::probcut_margin_is_improving(1);
-            let pc_beta = beta + gamma.mul_add(is_improving.cast(), delta).cast::<i16>();
+            let pc_beta = beta + gamma.fma(is_improving.cast(), delta).cast::<i16>();
 
-            let should_cut = tpos.map_or(value >= beta, |t| {
+            #[expect(clippy::or_fun_call)]
+            let should_cut = tpos.map_or(eval >= beta.cast(), |t| {
                 let score = t.score.bound(ply);
                 !was_quiet && !score.is_decisive() && score >= pc_beta
             });
 
             if should_cut && !pc_beta.is_decisive() {
                 for m in moves.sorted(self, tt_move) {
-                    let margin = pc_beta - value;
-                    if m.is_quiet() || !self.stack.pos.is_gaining(m, margin.cast()) {
+                    let margin = pc_beta.cast::<f32>() - eval;
+                    if m.is_quiet() || !self.stack.pos.is_gaining(m, margin) {
                         continue;
                     }
 
@@ -952,7 +954,7 @@ impl<'a> Searcher<'a> {
 
                     drop(next);
                     if pv >= pc_beta {
-                        let depth = pc_depth.saturate();
+                        let depth = pc_depth.truncate();
                         let score = ScoreBound::lower_bound(pv.score(), ply);
                         let tpos = Transposition::new(score, depth, Some(m), IS_PV || was_pv);
                         self.shared.tt.store(self.stack.pos.zobrists().tt(), tpos);
@@ -982,11 +984,11 @@ impl<'a> Searcher<'a> {
                     if !was_all && depth_bounds.contains(&depth) {
                         let gamma = *Params::sext_depth(0);
                         let delta = *Params::sext_depth(1);
-                        let se_depth = gamma.mul_add(depth, delta);
+                        let se_depth = gamma.fma(depth, delta);
 
                         let gamma = *Params::sext_margin_depth(0);
                         let delta = *Params::sext_margin_depth(1);
-                        let margin = gamma.mul_add(depth, delta);
+                        let margin = gamma.fma(depth, delta);
                         let se_beta = t.score.bound(ply) - margin.cast::<i16>();
 
                         let mut se_score = Score::lower();
@@ -1008,7 +1010,7 @@ impl<'a> Searcher<'a> {
                         let gamma = *Params::sext_dominance_model(0);
                         let delta = *Params::sext_dominance_model(1);
                         let diff = se_beta.cast::<f32>() - se_score.cast::<f32>();
-                        let dominance = diff.mul_add(gamma, delta).sigmoid();
+                        let dominance = diff.fma(gamma, delta).sigmoid();
 
                         extension = convolve([
                             (1.0, Params::sext_scalar(..)),
@@ -1066,7 +1068,7 @@ impl<'a> Searcher<'a> {
                         (lmr_depth, Params::futility_margin_depth(..)),
                     ]);
 
-                    let margin = alpha.cast::<f32>() - value.cast::<f32>() - futility;
+                    let margin = alpha.cast::<f32>() - eval.cast::<f32>() - futility;
                     if margin >= 0.0 && !pos.is_gaining(m, margin) {
                         continue;
                     }
@@ -1083,21 +1085,21 @@ impl<'a> Searcher<'a> {
             let correction = correction.abs();
             let gamma = *Params::lmr_corrplexity_model(0);
             let delta = *Params::lmr_corrplexity_model(1);
-            let corrplexity = correction * correction.mul_add(gamma, delta).sigmoid();
-            lmr = Params::lmr_corrplexity(0).mul_add(corrplexity, lmr);
+            let corrplexity = correction * correction.fma(gamma, delta).sigmoid();
+            lmr = Params::lmr_corrplexity(0).fma(corrplexity, lmr);
 
             let butterfly = self.local.histories.butterfly.get(ctx);
-            lmr = Params::lmr_butterfly(0).mul_add(butterfly, lmr);
+            lmr = Params::lmr_butterfly(0).fma(butterfly, lmr);
 
             let is_quiet = ctx.is_quiet;
             if is_quiet && pos.ply() > 0 {
                 let counter = self.stack.continuation(1).get(ctx);
-                lmr = Params::lmr_counter(0).mul_add(counter, lmr);
+                lmr = Params::lmr_counter(0).fma(counter, lmr);
             }
 
             if is_quiet && pos.ply() > 1 {
                 let followup = self.stack.continuation(2).get(ctx);
-                lmr = Params::lmr_followup(0).mul_add(followup, lmr);
+                lmr = Params::lmr_followup(0).fma(followup, lmr);
             }
 
             let mut next = self.next(Some(m));
@@ -1147,7 +1149,7 @@ impl<'a> Searcher<'a> {
         }
 
         let score = ScoreBound::new(alpha..beta, tail.score(), ply);
-        let tpos = Transposition::new(score, depth.saturate(), Some(head), IS_PV || was_pv);
+        let tpos = Transposition::new(score, depth.truncate(), Some(head), IS_PV || was_pv);
         self.shared.tt.store(self.stack.pos.zobrists().tt(), tpos);
 
         if matches!(score, ScoreBound::Lower(_)) {
@@ -1187,7 +1189,7 @@ impl<'a> Searcher<'a> {
         };
 
         let correction = self.correction();
-        self.stack.value[0] = self.evaluate(correction);
+        self.stack.eval[0] = self.evaluate(correction);
         self.stack.attention = self.ctrl.attention(head);
 
         let mut next = self.next(Some(head));
@@ -1209,12 +1211,12 @@ impl<'a> Searcher<'a> {
             let correction = correction.abs();
             let gamma = *Params::lmr_corrplexity_model(0);
             let delta = *Params::lmr_corrplexity_model(1);
-            let corrplexity = correction * correction.mul_add(gamma, delta).sigmoid();
-            lmr = Params::lmr_corrplexity(0).mul_add(corrplexity, lmr);
+            let corrplexity = correction * correction.fma(gamma, delta).sigmoid();
+            lmr = Params::lmr_corrplexity(0).fma(corrplexity, lmr);
 
             let ctx = MoveContext::new(pos, m);
             let butterfly = self.local.histories.butterfly.get(ctx);
-            lmr = Params::lmr_butterfly(0).mul_add(butterfly, lmr);
+            lmr = Params::lmr_butterfly(0).fma(butterfly, lmr);
 
             let mut next = self.next(Some(m));
             let gives_check = next.stack.pos.is_check();
@@ -1248,7 +1250,7 @@ impl<'a> Searcher<'a> {
         }
 
         let score = ScoreBound::new(alpha..beta, tail.score(), zeroed());
-        let tpos = Transposition::new(score, depth.saturate(), Some(head), true);
+        let tpos = Transposition::new(score, depth.truncate(), Some(head), true);
         self.shared.tt.store(self.stack.pos.zobrists().tt(), tpos);
 
         if matches!(score, ScoreBound::Lower(_)) {
@@ -1258,7 +1260,7 @@ impl<'a> Searcher<'a> {
             }
         }
 
-        let value = self.stack.value(0);
+        let value: Score = self.stack.eval(0).saturate();
         if !is_check && head.is_quiet() && !score.range(zeroed()).contains(&value) {
             self.update_correction(depth, score);
         }
@@ -1297,7 +1299,7 @@ impl<'a> Searcher<'a> {
 
                     let gamma = *Params::aw_baseline(0);
                     let delta = *Params::aw_baseline(1);
-                    center.powi(2).mul_add(gamma, delta) * scale
+                    center.powi(2).fma(gamma, delta) * scale
                 });
 
                 let (lower_scale, upper_scale) = match score_trend {
@@ -1306,8 +1308,8 @@ impl<'a> Searcher<'a> {
                     Ordering::Equal => (-1.0, 1.0),
                 };
 
-                let mut lower = window.mul_add(lower_scale, center);
-                let mut upper = window.mul_add(upper_scale, center);
+                let mut lower = window.fma(lower_scale, center);
+                let mut upper = window.fma(upper_scale, center);
 
                 loop {
                     let (alpha, beta) = (lower.saturate(), upper.saturate());

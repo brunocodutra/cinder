@@ -1,6 +1,6 @@
 use crate::chess::{Move, Ply, Position};
 use crate::search::{Attention, Depth, Limits, Nodes, Pv};
-use crate::util::{Float, Num};
+use crate::util::{FloatRepr, Num};
 use crate::{nnue::Score, params::Params};
 use std::ops::{Deref, Range};
 use std::ptr::NonNull;
@@ -41,7 +41,7 @@ impl GlobalControl {
 
         let gamma = *Params::moves_left(0);
         let delta = *Params::moves_left(1);
-        let moves_left_recip = gamma.mul_add(pos.fullmove().cast(), delta);
+        let moves_left_recip = gamma.fma(pos.fullmove().cast(), delta);
         let time_per_move = moves_left_recip.min(1.0).lerp(inc, clock - overhead);
         time_per_move * Params::time_limits(0)..clock * Params::time_limits(1) - overhead
     }
@@ -165,10 +165,10 @@ impl<'a> Active<'a> {
         let gamma = *Params::score_trend_scale(0);
         let delta = *Params::score_trend_scale(1);
         let diff = self.score_trend - score;
-        let trend = diff.abs().mul_add(gamma, delta).recip().mul_add(diff, 1.0);
+        let trend = diff.abs().fma(gamma, delta).recip().fma(diff, 1.0);
 
         let nodes = self.nodes.max(5000).cast::<f32>();
-        let focus = Params::pv_focus_scale(0).mul_add(
+        let focus = Params::pv_focus_scale(0).fma(
             self.attention.nodes(head).cast::<f32>() / nodes,
             *Params::pv_focus_scale(1),
         );

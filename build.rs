@@ -1,7 +1,7 @@
 use anyhow::Error as Failure;
 use brotli::Decompressor;
 use std::io::{BufWriter, Read, Write};
-use std::{env, fs::File, path::Path};
+use std::{array, env, fs::File, path::Path};
 
 include!("lib/nnue/arch.rs");
 
@@ -42,15 +42,13 @@ fn interleave<T: Copy, const M: usize>(input: &[T; M], output: &mut [T; M], n: u
     }
 }
 
-fn main() -> Result<(), Failure> {
+fn nnue(out_dir: &str) -> Result<(), Failure> {
     let nnue = "lib/nnue/nnue.bin.br";
     println!("cargo:rerun-if-changed={nnue}");
 
-    let out_dir = env::var("OUT_DIR")?;
     let dst = Path::new(&out_dir).join("nnue.bin");
-
-    let mut input = Decompressor::new(File::open(nnue)?, 4096);
     let mut output = BufWriter::new(File::create(&dst)?);
+    let mut input = Decompressor::new(File::open(nnue)?, 4096);
 
     let mut row = [0i8; L1];
     for _ in 0..FEATURES {
@@ -114,6 +112,25 @@ fn main() -> Result<(), Failure> {
     }
 
     output.flush()?;
+
+    Ok(())
+}
+
+fn ln(out_dir: &str) -> Result<(), Failure> {
+    let dst = Path::new(out_dir).join("ln.rs");
+    let mut output = BufWriter::new(File::create(&dst)?);
+    let table: [f32; 256] = array::from_fn(|i| f32::ln(i.max(1) as f32));
+    writeln!(output, "{table:?}")?;
+    output.flush()?;
+
+    Ok(())
+}
+
+fn main() -> Result<(), Failure> {
+    let out_dir = env::var("OUT_DIR")?;
+
+    nnue(&out_dir)?;
+    ln(&out_dir)?;
 
     Ok(())
 }

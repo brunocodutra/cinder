@@ -721,18 +721,12 @@ impl Position {
     /// Whether a [`Move`] checks the opposing king directly.
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    pub fn gives_direct_check(&self, m: Move) -> bool {
-        let (wc, wt) = (m.whence(), m.whither());
-        let role = match m.promotion() {
-            None => self[wc].role().assume(),
-            Some(r) => r,
-        };
-
+    pub fn gives_direct_check(&self, role: Role, wc: Square, wt: Square) -> bool {
         use Role::*;
         if role == Queen {
             let checking = self.direct_checks[Bishop as usize] | self.direct_checks[Rook as usize];
             checking.contains(wt)
-        } else if role != Role::King {
+        } else if role != King {
             self.direct_checks.get(role as usize).assume().contains(wt)
         } else if (wt - wc).abs() == 2 {
             let wt = Castles::rook(wt).assume().whither();
@@ -1292,7 +1286,9 @@ mod tests {
     ) {
         let mut next = pos;
         next.play(m);
-        assert!(!pos.gives_direct_check(m) || next.is_check());
+        let (wc, wt) = (m.whence(), m.whither());
+        let role = m.promotion().unwrap_or_else(|| pos[wc].role().assume());
+        assert!(!pos.gives_direct_check(role, wc, wt) || next.is_check());
     }
 
     #[proptest]

@@ -400,42 +400,42 @@ impl<'a> Searcher<'a> {
         let pos = &self.stack.pos;
         let (ply, zbs) = (pos.ply(), pos.zobrists());
 
-        let mut correction = 0.0;
         let ctx = CorrectionContext::new(pos, zbs.pawns);
-        let history = self.local.corrections.pawns.get(ctx);
-        correction = Params::pawns_correction(0).mul_add(history, correction);
+        let pawns = self.local.corrections.pawns.get(ctx);
         let ctx = CorrectionContext::new(pos, zbs.minor);
-        let history = self.local.corrections.minor.get(ctx);
-        correction = Params::minor_correction(0).mul_add(history, correction);
+        let minor = self.local.corrections.minor.get(ctx);
         let ctx = CorrectionContext::new(pos, zbs.major);
-        let history = self.local.corrections.major.get(ctx);
-        correction = Params::major_correction(0).mul_add(history, correction);
+        let major = self.local.corrections.major.get(ctx);
         let ctx = CorrectionContext::new(pos, zbs.white);
-        let history = self.local.corrections.white.get(ctx);
-        correction = Params::pieces_correction(0).mul_add(history, correction);
+        let white = self.local.corrections.white.get(ctx);
         let ctx = CorrectionContext::new(pos, zbs.black);
-        let history = self.local.corrections.black.get(ctx);
-        correction = Params::pieces_correction(0).mul_add(history, correction);
+        let black = self.local.corrections.black.get(ctx);
 
-        if ply >= 1 {
-            let key = self.stack.zobrists(1).hash ^ zbs.hash;
-            let ctx = CorrectionContext::new(pos, key);
-            let history = self.local.corrections.history.get(ctx);
-            correction = Params::history_correction(0).mul_add(history, correction);
-        }
+        let mut correction = 0.0;
+        correction = Params::pawns_correction(0).mul_add(pawns, correction);
+        correction = Params::minor_correction(0).mul_add(minor, correction);
+        correction = Params::major_correction(0).mul_add(major, correction);
+        correction = Params::pieces_correction(0).mul_add(white, correction);
+        correction = Params::pieces_correction(0).mul_add(black, correction);
 
         if ply >= 2 {
-            let key = self.stack.zobrists(2).hash ^ zbs.hash;
-            let ctx = CorrectionContext::new(pos, key);
-            let history = self.local.corrections.history.get(ctx);
-            correction = Params::history_correction(1).mul_add(history, correction);
+            let ctx = CorrectionContext::new(pos, self.stack.zobrists(1).hash ^ zbs.hash);
+            let history1 = self.local.corrections.history.get(ctx);
+            let ctx = CorrectionContext::new(pos, self.stack.zobrists(2).hash ^ zbs.hash);
+            let history2 = self.local.corrections.history.get(ctx);
+            correction = Params::history_correction(0).mul_add(history1, correction);
+            correction = Params::history_correction(1).mul_add(history2, correction);
+        } else if ply >= 1 {
+            let ctx = CorrectionContext::new(pos, self.stack.zobrists(1).hash ^ zbs.hash);
+            let history1 = self.local.corrections.history.get(ctx);
+            correction = Params::history_correction(0).mul_add(history1, correction);
         }
 
         if let Some(ctx) = self.stack.ctx(1) {
-            let history = self.stack.correction(2).get(ctx);
-            correction = Params::continuation_correction(0).mul_add(history, correction);
-            let history = self.stack.correction(4).get(ctx);
-            correction = Params::continuation_correction(1).mul_add(history, correction);
+            let continuation2 = self.stack.correction(2).get(ctx);
+            let continuation4 = self.stack.correction(4).get(ctx);
+            correction = Params::continuation_correction(0).mul_add(continuation2, correction);
+            correction = Params::continuation_correction(1).mul_add(continuation4, correction);
         }
 
         correction

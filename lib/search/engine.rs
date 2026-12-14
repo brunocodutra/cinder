@@ -15,14 +15,16 @@ use std::{cell::SyncUnsafeCell, cmp::Ordering, hint::unreachable_unchecked, mem:
 use proptest::prelude::*;
 
 #[inline(always)]
-#[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-fn convolve<const N: usize>(data: [(f32, &[f32]); N]) -> f32 {
+const fn convolve<const N: usize>(data: [(f32, &[f32]); N]) -> f32 {
     let mut acc = 0.0;
 
-    for i in 0..N {
-        for j in i..N {
-            let param = data[i].1.get(j - i).assume();
-            acc = param
+    let mut i = N;
+    while i > 0 {
+        i -= 1;
+        let mut j = N;
+        while j > i {
+            j -= 1;
+            acc = unsafe { data[i].1.get_unchecked(j - i) }
                 .algebraic_mul(data[i].0)
                 .algebraic_mul(data[j].0)
                 .algebraic_add(acc);
@@ -30,6 +32,95 @@ fn convolve<const N: usize>(data: [(f32, &[f32]); N]) -> f32 {
     }
 
     acc
+}
+
+#[inline(always)]
+#[cfg(not(feature = "spsa"))]
+const fn convolve_index<const N: usize>(features: [bool; N]) -> usize {
+    let mut index = 0;
+
+    let mut i = 1;
+    while i < N {
+        index = (index << 1) | features[i] as usize;
+        i += 1;
+    }
+
+    index
+}
+
+#[inline(always)]
+#[cfg(not(feature = "spsa"))]
+const fn convolve_table<const N: usize, const M: usize>(params: [&[f32]; N]) -> [f32; M] {
+    const { assert!(1 << (N - 1) == M) }
+
+    let mut table = [0.0; M];
+    let mut mask = 0;
+
+    while mask < M {
+        let mut data = [(1.0, params[0]); N];
+
+        let mut i = 1;
+        while i < N {
+            let feature = (mask >> (N - 1 - i)) & 1 != 0;
+            data[i] = (feature.cast(), params[i]);
+            i += 1;
+        }
+
+        table[mask] = convolve(data);
+        mask += 1;
+    }
+
+    table
+}
+
+#[inline(always)]
+fn lmr_is_root(features: [bool; 6]) -> f32 {
+    static PARAMS: [&[f32]; 6] = [
+        Params::lmr_is_root(..),
+        Params::lmr_was_quiet(..),
+        Params::lmr_is_quiet(..),
+        Params::lmr_is_check(..),
+        Params::lmr_gives_check(..),
+        Params::lmr_raised_alpha(..),
+    ];
+
+    #[cfg(not(feature = "spsa"))]
+    static TABLE: [f32; 1 << 5] = convolve_table(PARAMS);
+
+    #[cfg(not(feature = "spsa"))]
+    return unsafe { *TABLE.get_unchecked(convolve_index(features)) };
+
+    #[cfg(feature = "spsa")]
+    return convolve::<6>(array::from_fn(|i| (features[i].cast(), PARAMS[i])));
+}
+
+#[inline(always)]
+fn lmr_not_root(features: [bool; 14]) -> f32 {
+    static PARAMS: [&[f32]; 14] = [
+        Params::lmr_not_root(..),
+        Params::lmr_was_pv(..),
+        Params::lmr_was_all(..),
+        Params::lmr_is_all(..),
+        Params::lmr_was_cut(..),
+        Params::lmr_is_cut(..),
+        Params::lmr_is_fl(..),
+        Params::lmr_is_fh(..),
+        Params::lmr_is_improving(..),
+        Params::lmr_was_quiet(..),
+        Params::lmr_is_quiet(..),
+        Params::lmr_is_check(..),
+        Params::lmr_gives_check(..),
+        Params::lmr_raised_alpha(..),
+    ];
+
+    #[cfg(not(feature = "spsa"))]
+    static TABLE: [f32; 1 << 13] = convolve_table(PARAMS);
+
+    #[cfg(not(feature = "spsa"))]
+    return unsafe { *TABLE.get_unchecked(convolve_index(features)) };
+
+    #[cfg(feature = "spsa")]
+    return convolve::<14>(array::from_fn(|i| (features[i].cast(), PARAMS[i])));
 }
 
 #[derive(Debug, Display, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Error)]
@@ -1106,21 +1197,21 @@ impl<'a> Searcher<'a> {
             let gives_check = next.stack.pos.is_check();
             let raised_alpha = tail >= alpha;
 
-            lmr += convolve([
-                (1.0, Params::lmr_not_root(..)),
-                (was_pv.cast(), Params::lmr_was_pv(..)),
-                (was_all.cast(), Params::lmr_was_all(..)),
-                (is_all.cast(), Params::lmr_is_all(..)),
-                (was_cut.cast(), Params::lmr_was_cut(..)),
-                (is_cut.cast(), Params::lmr_is_cut(..)),
-                (is_fl.cast(), Params::lmr_is_fl(..)),
-                (is_fh.cast(), Params::lmr_is_fh(..)),
-                (is_improving.cast(), Params::lmr_is_improving(..)),
-                (was_quiet.cast(), Params::lmr_was_quiet(..)),
-                (is_quiet.cast(), Params::lmr_is_quiet(..)),
-                (is_check.cast(), Params::lmr_is_check(..)),
-                (gives_check.cast(), Params::lmr_gives_check(..)),
-                (raised_alpha.cast(), Params::lmr_raised_alpha(..)),
+            lmr += lmr_not_root([
+                true,
+                was_pv,
+                was_all,
+                is_all,
+                was_cut,
+                is_cut,
+                is_fl,
+                is_fh,
+                is_improving,
+                was_quiet,
+                is_quiet,
+                is_check,
+                gives_check,
+                raised_alpha,
             ]);
 
             let next_depth = (depth - 1.0).max(0.0);
@@ -1223,13 +1314,13 @@ impl<'a> Searcher<'a> {
             let raised_alpha = tail >= alpha;
             let is_quiet = ctx.is_quiet;
 
-            lmr += convolve([
-                (1.0, Params::lmr_is_root(..)),
-                (was_quiet.cast(), Params::lmr_was_quiet(..)),
-                (is_quiet.cast(), Params::lmr_is_quiet(..)),
-                (is_check.cast(), Params::lmr_is_check(..)),
-                (gives_check.cast(), Params::lmr_gives_check(..)),
-                (raised_alpha.cast(), Params::lmr_raised_alpha(..)),
+            lmr += lmr_is_root([
+                true,
+                was_quiet,
+                is_quiet,
+                is_check,
+                gives_check,
+                raised_alpha,
             ]);
 
             let next_depth = (depth - 1.0).max(0.0);

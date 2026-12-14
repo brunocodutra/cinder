@@ -138,21 +138,21 @@ impl Stack {
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
     fn continuation(&self, i: usize) -> Option<NonNull<PieceToHistory>> {
         let idx = self.pos.ply().cast::<usize>().wrapping_sub(i);
-        unsafe { *self.continuation.get_unchecked(idx) }
+        self.continuation.get(idx).copied().flatten()
     }
 
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
     fn correction(&self, i: usize) -> Option<NonNull<PieceToCorrection>> {
         let idx = self.pos.ply().cast::<usize>().wrapping_sub(i);
-        unsafe { *self.correction.get_unchecked(idx) }
+        self.correction.get(idx).copied().flatten()
     }
 
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    fn move_context(&self, i: usize) -> Option<MoveContext> {
+    fn ctx(&self, i: usize) -> Option<MoveContext> {
         let idx = self.pos.ply().cast::<usize>().wrapping_sub(i);
-        unsafe { *self.ctx.get_unchecked(idx) }
+        self.ctx.get(idx).copied().flatten()
     }
 }
 
@@ -193,10 +193,11 @@ impl MovePicker {
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
     fn rate(&mut self, searcher: &Searcher<'_>, head: Option<Move>) {
         let pos = &searcher.stack.pos;
-        let ply = pos.ply().cast();
         let ctx = PositionContext::new(pos);
-        let killer = searcher.stack.killers[ply];
-        let continuations = Params::move_rating_continuation(..).len().min(ply);
+        let killer = searcher.stack.killers[pos.ply()];
+        let continuation1 = searcher.stack.continuation(1);
+        let continuation2 = searcher.stack.continuation(2);
+        let continuation4 = searcher.stack.continuation(4);
 
         for (&m, r) in self.assume().unrated_with_head(head) {
             let mut rating = 0.0;
@@ -214,20 +215,12 @@ impl MovePicker {
             rating = Params::move_rating_is_killer(0).mul_add(killer.contains(m).cast(), rating);
 
             if ctx.is_quiet {
-                if continuations > 0 {
-                    let history = searcher.stack.continuation(1).get(ctx);
-                    rating = Params::move_rating_continuation(0).mul_add(history, rating);
-                }
-
-                if continuations > 1 {
-                    let history = searcher.stack.continuation(2).get(ctx);
-                    rating = Params::move_rating_continuation(1).mul_add(history, rating);
-                }
-
-                if continuations > 3 {
-                    let history = searcher.stack.continuation(4).get(ctx);
-                    rating = Params::move_rating_continuation(3).mul_add(history, rating);
-                }
+                let history = continuation1.get(ctx);
+                rating = Params::move_rating_continuation(0).mul_add(history, rating);
+                let history = continuation2.get(ctx);
+                rating = Params::move_rating_continuation(1).mul_add(history, rating);
+                let history = continuation4.get(ctx);
+                rating = Params::move_rating_continuation(3).mul_add(history, rating);
             } else {
                 let gamma = *Params::move_rating_see(0);
                 let delta = *Params::move_rating_see(1);
@@ -310,7 +303,8 @@ impl<'a> Searcher<'a> {
     fn update_history(&mut self, depth: f32, best: Move, moves: &RatedMoves) {
         let pos = &self.stack.pos;
         let best_ctx = MoveContext::new(pos, best);
-        let continuations = pos.ply().cast::<usize>().min(2);
+        let mut continuation1 = self.stack.continuation(1);
+        let mut continuation2 = self.stack.continuation(2);
 
         let gamma = *Params::history_bonus(0);
         let delta = *Params::history_bonus(1);
@@ -324,9 +318,8 @@ impl<'a> Searcher<'a> {
         self.local.histories.butterfly.update(best_ctx, bonus);
 
         if best_ctx.is_quiet {
-            for i in 0..continuations {
-                self.stack.continuation(i + 1).update(best_ctx, bonus);
-            }
+            continuation1.update(best_ctx, bonus);
+            continuation2.update(best_ctx, bonus);
         }
 
         let gamma = *Params::history_malus(0);
@@ -352,9 +345,8 @@ impl<'a> Searcher<'a> {
                 self.local.histories.butterfly.update(ctx, decayed_malus);
 
                 if best_ctx.is_quiet {
-                    for i in 0..continuations {
-                        self.stack.continuation(i + 1).update(ctx, decayed_malus);
-                    }
+                    continuation1.update(ctx, decayed_malus);
+                    continuation2.update(ctx, decayed_malus);
                 }
             }
         }
@@ -373,40 +365,32 @@ impl<'a> Searcher<'a> {
             .max(*Params::correction_gradient(1))
             .min(*Params::correction_gradient(2));
 
-        let corrections = &mut self.local.corrections;
         let ctx = CorrectionContext::new(pos, zbs.pawns);
-        corrections.pawns.update(ctx, gradient);
+        self.local.corrections.pawns.update(ctx, gradient);
         let ctx = CorrectionContext::new(pos, zbs.minor);
-        corrections.minor.update(ctx, gradient);
+        self.local.corrections.minor.update(ctx, gradient);
         let ctx = CorrectionContext::new(pos, zbs.major);
-        corrections.major.update(ctx, gradient);
+        self.local.corrections.major.update(ctx, gradient);
         let ctx = CorrectionContext::new(pos, zbs.white);
-        corrections.white.update(ctx, gradient);
+        self.local.corrections.white.update(ctx, gradient);
         let ctx = CorrectionContext::new(pos, zbs.black);
-        corrections.black.update(ctx, gradient);
+        self.local.corrections.black.update(ctx, gradient);
 
         if ply >= 1 {
             let key = self.stack.zobrists(1).hash ^ zbs.hash;
             let ctx = CorrectionContext::new(pos, key);
-            corrections.history.update(ctx, gradient);
+            self.local.corrections.history.update(ctx, gradient);
         }
 
         if ply >= 2 {
             let key = self.stack.zobrists(2).hash ^ zbs.hash;
             let ctx = CorrectionContext::new(pos, key);
-            corrections.history.update(ctx, gradient);
+            self.local.corrections.history.update(ctx, gradient);
         }
 
-        if ply >= 2 {
-            if let Some(ctx) = self.stack.move_context(1) {
-                self.stack.correction(2).update(ctx, gradient);
-            }
-        }
-
-        if ply >= 4 {
-            if let Some(ctx) = self.stack.move_context(1) {
-                self.stack.correction(4).update(ctx, gradient);
-            }
+        if let Some(ctx) = self.stack.ctx(1) {
+            self.stack.correction(2).update(ctx, gradient);
+            self.stack.correction(4).update(ctx, gradient);
         }
     }
 
@@ -447,18 +431,11 @@ impl<'a> Searcher<'a> {
             correction = Params::history_correction(1).mul_add(history, correction);
         }
 
-        if ply >= 2 {
-            if let Some(ctx) = self.stack.move_context(1) {
-                let history = self.stack.correction(2).get(ctx);
-                correction = Params::continuation_correction(0).mul_add(history, correction);
-            }
-        }
-
-        if ply >= 4 {
-            if let Some(ctx) = self.stack.move_context(1) {
-                let history = self.stack.correction(4).get(ctx);
-                correction = Params::continuation_correction(1).mul_add(history, correction);
-            }
+        if let Some(ctx) = self.stack.ctx(1) {
+            let history = self.stack.correction(2).get(ctx);
+            correction = Params::continuation_correction(0).mul_add(history, correction);
+            let history = self.stack.correction(4).get(ctx);
+            correction = Params::continuation_correction(1).mul_add(history, correction);
         }
 
         correction
@@ -546,22 +523,18 @@ impl<'a> Searcher<'a> {
     fn next(&mut self, m: Option<Move>) -> RecursionGuard<'_, 'a> {
         let ply = self.stack.pos.ply();
         self.stack.ctx[ply] = match m {
-            None => None,
             Some(m) => Some(MoveContext::new(&self.stack.pos, m)),
+            None => None,
         };
 
         self.stack.continuation[ply] = match self.stack.ctx[ply] {
+            Some(ctx) => Some(self.local.histories.continuation.get(ctx)),
             None => None,
-            Some(ctx) => Some(NonNull::from_mut(
-                self.local.histories.continuation.get(ctx),
-            )),
         };
 
         self.stack.correction[ply] = match self.stack.ctx[ply] {
+            Some(ctx) => Some(self.local.corrections.continuation.get(ctx)),
             None => None,
-            Some(ctx) => Some(NonNull::from_mut(
-                self.local.corrections.continuation.get(ctx),
-            )),
         };
 
         self.stack.pos.push(m);
@@ -1528,8 +1501,9 @@ impl Stream for Search<'_, '_> {
 
             search.engine.shared.tt.age();
             search.execution = Some(executor.execute(move |idx| {
+                let mut attention = Attention::default();
                 let local_ctrl = if idx == 0 {
-                    LocalControl::active(ctrl)
+                    LocalControl::active(ctrl, &mut attention)
                 } else {
                     LocalControl::passive(ctrl)
                 };
@@ -1780,7 +1754,8 @@ mod tests {
         is_cut: bool,
     ) {
         let global = GlobalControl::new(&pos, Limits::time(Duration::ZERO), o);
-        let ctrl = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let ctrl = LocalControl::active(&global, &mut attention);
         let stack = Stack::new(pos, Pv::new(s, Line::singular(m)));
         let mut searcher = Searcher::new(ctrl, &e.shared, &mut e.local[0], stack);
         searcher.stack.attention = searcher.ctrl.attention(m);
@@ -1805,7 +1780,8 @@ mod tests {
         is_cut: bool,
     ) {
         let global = GlobalControl::new(&pos, Limits::none(), o);
-        let ctrl = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let ctrl = LocalControl::active(&global, &mut attention);
         let stack = Stack::new(pos, Pv::new(s, Line::singular(m)));
         let mut searcher = Searcher::new(ctrl, &e.shared, &mut e.local[0], stack);
         searcher.stack.attention = searcher.ctrl.attention(m);
@@ -1830,7 +1806,8 @@ mod tests {
         is_cut: bool,
     ) {
         let global = GlobalControl::new(&pos, Limits::none(), o);
-        let ctrl = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let ctrl = LocalControl::active(&global, &mut attention);
         let stack = Stack::new(pos, Pv::new(s, Line::singular(m)));
         let mut searcher = Searcher::new(ctrl, &e.shared, &mut e.local[0], stack);
         searcher.stack.attention = searcher.ctrl.attention(m);
@@ -1855,7 +1832,8 @@ mod tests {
     ) {
         let ply = pos.ply();
         let global = GlobalControl::new(&pos, Limits::none(), o);
-        let ctrl = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let ctrl = LocalControl::active(&global, &mut attention);
         let stack = Stack::new(pos, Pv::new(s, Line::singular(m)));
         let mut searcher = Searcher::new(ctrl, &e.shared, &mut e.local[0], stack);
         searcher.stack.attention = searcher.ctrl.attention(m);
@@ -1876,7 +1854,8 @@ mod tests {
     ) {
         let pos = Evaluator::new(pos);
         let global = GlobalControl::new(&pos, Limits::time(Duration::ZERO), o);
-        let ctrl = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let ctrl = LocalControl::active(&global, &mut attention);
         let stack = Stack::new(pos, Pv::empty(s));
         let mut searcher = Searcher::new(ctrl, &e.shared, &mut e.local[0], stack);
         let last = searcher.aw(&searcher.stack.pos.moves()).last();
@@ -1893,7 +1872,8 @@ mod tests {
     ) {
         let pos = Evaluator::new(pos);
         let global = GlobalControl::new(&pos, Limits::depth(Depth::lower()), o);
-        let ctrl = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let ctrl = LocalControl::active(&global, &mut attention);
         let stack = Stack::new(pos, Pv::empty(s));
         let mut searcher = Searcher::new(ctrl, &e.shared, &mut e.local[0], stack);
         let last = searcher.aw(&searcher.stack.pos.moves()).last();
@@ -1910,7 +1890,8 @@ mod tests {
     ) {
         let pos = Evaluator::new(pos);
         let global = GlobalControl::new(&pos, Limits::nodes(0), o);
-        let ctrl = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let ctrl = LocalControl::active(&global, &mut attention);
         let stack = Stack::new(pos, Pv::empty(s));
         let mut searcher = Searcher::new(ctrl, &e.shared, &mut e.local[0], stack);
         let last = searcher.aw(&searcher.stack.pos.moves()).last();

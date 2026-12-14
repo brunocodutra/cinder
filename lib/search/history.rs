@@ -3,6 +3,8 @@ use crate::search::{Graviton, Stat, Statistics};
 use crate::util::Assume;
 use bytemuck::{Zeroable, zeroed};
 use derive_more::with_trait::{Debug, Deref};
+use std::cell::SyncUnsafeCell;
+use std::ptr::{NonNull, addr_of_mut};
 
 /// Context about a [`Position`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -228,21 +230,43 @@ impl Statistics<MoveContext> for PieceToHistory {
 }
 
 /// Historical statistics about [`Move`] continuations.
-#[derive(Debug, Zeroable)]
+#[derive(Debug)]
 #[debug("ContinuationHistory")]
-pub struct ContinuationHistory([PieceTo<[PieceToHistory; 2]>; 2]);
+pub struct ContinuationHistory(SyncUnsafeCell<[PieceTo<[PieceToHistory; 2]>; 2]>);
+
+unsafe impl Zeroable for ContinuationHistory {}
 
 impl Default for ContinuationHistory {
     #[inline(always)]
     fn default() -> Self {
-        zeroed()
+        Self(SyncUnsafeCell::new(zeroed()))
     }
 }
 
 impl ContinuationHistory {
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    pub fn get(&mut self, ctx: MoveContext) -> &mut PieceToHistory {
-        &mut self.0[ctx.is_quiet as usize][ctx.piece][ctx.whither][ctx.whither_attacked as usize]
+    pub fn get(&self, ctx: MoveContext) -> NonNull<PieceToHistory> {
+        unsafe {
+            NonNull::new_unchecked(addr_of_mut!(
+                (*self.0.get())[ctx.is_quiet as usize][ctx.piece as usize][ctx.whither as usize]
+                    [ctx.whither_attacked as usize]
+            ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn continuation_history_get_preserves_pointer() {
+        let pos = Position::default();
+        let history = ContinuationHistory::default();
+        let ctx = MoveContext::new(&pos, *pos.moves().iter().next().unwrap());
+        let ptr = history.get(ctx);
+        history.get(ctx);
+        unsafe { ptr.as_ptr().read() };
     }
 }

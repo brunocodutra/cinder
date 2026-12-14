@@ -91,7 +91,7 @@ impl GlobalControl {
 #[derive(Debug)]
 pub struct Active<'a> {
     global: &'a GlobalControl,
-    attention: Attention,
+    attention: &'a mut Attention,
     last_pv: Pv<1>,
     score_trend: f32,
     peak_ply: Ply,
@@ -104,10 +104,10 @@ impl<'a> Active<'a> {
     const LAP: u64 = 1024;
 
     #[inline(always)]
-    pub fn new(global: &'a GlobalControl) -> Self {
+    pub fn new(global: &'a GlobalControl, attention: &'a mut Attention) -> Self {
         Active {
             global,
-            attention: Default::default(),
+            attention,
             last_pv: Pv::empty(Score::lower()),
             score_trend: f32::NAN,
             peak_ply: Ply::lower(),
@@ -284,7 +284,6 @@ impl Deref for Passive<'_> {
 
 /// The local search controller.
 #[derive(Debug)]
-#[expect(clippy::large_enum_variant)]
 pub enum LocalControl<'a> {
     Active(Active<'a>),
     Passive(Passive<'a>),
@@ -304,8 +303,8 @@ impl Deref for LocalControl<'_> {
 
 impl<'a> LocalControl<'a> {
     #[inline(always)]
-    pub fn active(global: &'a GlobalControl) -> Self {
-        LocalControl::Active(Active::new(global))
+    pub fn active(global: &'a GlobalControl, attention: &'a mut Attention) -> Self {
+        LocalControl::Active(Active::new(global, attention))
     }
 
     #[inline(always)]
@@ -391,7 +390,8 @@ mod tests {
         #[filter(#pv.head().is_some())] pv: Pv,
     ) {
         let global = GlobalControl::new(&pos, Limits::none(), o);
-        let mut active = Active::new(&global);
+        let mut attention = Attention::default();
+        let mut active = Active::new(&global, &mut attention);
         assert_eq!(active.nodes, 0);
         assert_eq!(active.visit(pos.ply(), &pv), ControlFlow::Continue);
         assert_eq!(active.nodes, 1);
@@ -406,7 +406,8 @@ mod tests {
         #[filter(#pv.head().is_some())] pv: Pv,
     ) {
         let global = GlobalControl::new(&pos, Limits::none(), o);
-        let mut active = Active::new(&global);
+        let mut attention = Attention::default();
+        let mut active = Active::new(&global, &mut attention);
         assert_eq!(active.nodes, 0);
         assert_eq!(active.enter(d, &pv), ControlFlow::Continue);
         assert_eq!(active.nodes, 0);
@@ -450,7 +451,8 @@ mod tests {
         #[filter(#pv.head().is_some())] pv: Pv,
     ) {
         let global = GlobalControl::new(&pos, Limits::time(Duration::ZERO), o);
-        let mut local = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let mut local = LocalControl::active(&global, &mut attention);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
@@ -465,7 +467,8 @@ mod tests {
         #[filter(#pv.head().is_some())] pv: Pv,
     ) {
         let global = GlobalControl::new(&pos, Limits::time(Duration::ZERO), o);
-        let mut local = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let mut local = LocalControl::active(&global, &mut attention);
         assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
         assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
         assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
@@ -510,7 +513,8 @@ mod tests {
         let mut global = GlobalControl::new(&pos, Limits::clock(o, Duration::ZERO), o);
         global.max_time = f32::MAX;
 
-        let mut local = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let mut local = LocalControl::active(&global, &mut attention);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
@@ -527,7 +531,8 @@ mod tests {
         let mut global = GlobalControl::new(&pos, Limits::clock(o, Duration::ZERO), o);
         global.max_time = f32::MAX;
 
-        let mut local = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let mut local = LocalControl::active(&global, &mut attention);
         assert_eq!(local.enter(d, &pv), ControlFlow::Stop);
         assert_eq!(local.enter(d, &pv), ControlFlow::Stop);
         assert_eq!(local.enter(d, &pv), ControlFlow::Stop);
@@ -575,7 +580,8 @@ mod tests {
     ) {
         let global = GlobalControl::new(&pos, Limits::clock(o, Duration::ZERO), o);
 
-        let mut local = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let mut local = LocalControl::active(&global, &mut attention);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
@@ -591,7 +597,8 @@ mod tests {
     ) {
         let global = GlobalControl::new(&pos, Limits::clock(o, Duration::ZERO), o);
 
-        let mut local = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let mut local = LocalControl::active(&global, &mut attention);
         assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
         assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
         assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
@@ -665,7 +672,8 @@ mod tests {
         #[filter(#pv.head().is_some())] pv: Pv,
     ) {
         let global = GlobalControl::new(&pos, Limits::depth(Depth::lower()), o);
-        let mut local = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let mut local = LocalControl::active(&global, &mut attention);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
@@ -679,7 +687,8 @@ mod tests {
         #[filter(#pv.head().is_some())] pv: Pv,
     ) {
         let global = GlobalControl::new(&pos, Limits::nodes(0), o);
-        let mut local = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let mut local = LocalControl::active(&global, &mut attention);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
@@ -694,7 +703,8 @@ mod tests {
         #[filter(#pv.head().is_some())] pv: Pv,
     ) {
         let global = GlobalControl::new(&pos, Limits::nodes(0), o);
-        let mut local = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let mut local = LocalControl::active(&global, &mut attention);
         assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
         assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
         assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
@@ -739,7 +749,8 @@ mod tests {
         let global = GlobalControl::new(&pos, Limits::none(), o);
         global.abort();
 
-        let mut local = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let mut local = LocalControl::active(&global, &mut attention);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Abort);
@@ -756,7 +767,8 @@ mod tests {
         let global = GlobalControl::new(&pos, Limits::none(), o);
         global.abort();
 
-        let mut local = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let mut local = LocalControl::active(&global, &mut attention);
         assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
         assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
         assert_eq!(local.enter(d, &pv), ControlFlow::Abort);
@@ -804,7 +816,8 @@ mod tests {
         #[filter(#pv.head().is_some())] pv: Pv,
     ) {
         let global = GlobalControl::new(&pos, Limits::depth(Depth::lower()), o);
-        let mut local = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let mut local = LocalControl::active(&global, &mut attention);
         assert_eq!(local.enter(d + 1, &pv), ControlFlow::Stop);
         assert_eq!(local.enter(d + 1, &pv), ControlFlow::Stop);
         assert_eq!(local.enter(d + 1, &pv), ControlFlow::Stop);
@@ -816,30 +829,47 @@ mod tests {
         let pv = Pv::empty(s);
 
         let global = GlobalControl::new(&pos, Limits::time(Duration::ZERO), o);
-        let mut local = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let mut local = LocalControl::active(&global, &mut attention);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
         assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
 
         let global = GlobalControl::new(&pos, Limits::clock(Duration::ZERO, Duration::ZERO), o);
-        let mut local = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let mut local = LocalControl::active(&global, &mut attention);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
         assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
 
         let global = GlobalControl::new(&pos, Limits::depth(Depth::lower()), o);
-        let mut local = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let mut local = LocalControl::active(&global, &mut attention);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
         assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
 
         let global = GlobalControl::new(&pos, Limits::nodes(0), o);
-        let mut local = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let mut local = LocalControl::active(&global, &mut attention);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
         assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
 
         let global = GlobalControl::new(&pos, Limits::nodes(0), o);
         global.abort();
 
-        let mut local = LocalControl::active(&global);
+        let mut attention = Attention::default();
+        let mut local = LocalControl::active(&global, &mut attention);
         assert_eq!(local.visit(pos.ply(), &pv), ControlFlow::Continue);
         assert_eq!(local.enter(d, &pv), ControlFlow::Continue);
+    }
+
+    #[proptest]
+    fn visit_preserves_attention_pointer(limits: Limits, o: Duration) {
+        let pos = Evaluator::default();
+        let m = *pos.moves().iter().next().unwrap();
+        let global = GlobalControl::new(&pos, limits, o);
+        let mut attention = Attention::default();
+        let mut ctrl = LocalControl::active(&global, &mut attention);
+        let ptr = ctrl.attention(m).unwrap();
+        ctrl.visit(pos.ply(), &Pv::empty(Score::drawn()));
+        unsafe { ptr.as_ptr().write(Nodes::default()) }
     }
 }

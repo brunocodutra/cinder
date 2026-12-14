@@ -482,7 +482,7 @@ impl<'a> Searcher<'a> {
     fn mdp(&self, bounds: Range<Score>) -> (Score, Score) {
         let ply = self.stack.pos.ply();
         let lower = Score::mated(ply);
-        let upper = Score::mating(ply + 1); // One can't mate in 0 plies!
+        let upper = Score::mating(ply + 1i8); // One can't mate in 0 plies!
         (bounds.start.max(lower), bounds.end.min(upper))
     }
 
@@ -567,7 +567,7 @@ impl<'a> Searcher<'a> {
     #[inline(always)]
     fn nw(&mut self, depth: f32, beta: Score, is_cut: bool) -> Result<Pv<0>, Interrupted> {
         if depth >= 1.0 {
-            self.pvs::<false, 0>(depth, beta - 1..beta, is_cut)
+            self.pvs::<false, 0>(depth, beta - 1i8..beta, is_cut)
         } else {
             self.qnw(beta, is_cut)
         }
@@ -576,7 +576,7 @@ impl<'a> Searcher<'a> {
     /// The zero-window quiescent search.
     #[inline(always)]
     fn qnw(&mut self, beta: Score, is_cut: bool) -> Result<Pv<0>, Interrupted> {
-        self.quiesce::<false>(beta - 1..beta, is_cut)
+        self.quiesce::<false>(beta - 1i8..beta, is_cut)
     }
 
     /// The quiescent search.
@@ -896,7 +896,7 @@ impl<'a> Searcher<'a> {
                         let nmr_depth =
                             Params::nmr_depth(0).fma(depth, -reduction.min(*Params::nmr_limit(0)));
 
-                        let pv = -self.next(None).nw(nmr_depth - 1.0, -beta + 1, false)?;
+                        let pv = -self.next(None).nw(nmr_depth - 1.0, -beta + 1i8, false)?;
                         if pv >= beta && !pv.is_winning() {
                             if self.stack.nmr_min_ply > 0 || depth < *Params::nmv_depth_limit(0) {
                                 self.stack.nmr_prior[ply] += 1;
@@ -947,9 +947,9 @@ impl<'a> Searcher<'a> {
                     }
 
                     let mut next = self.next(Some(m));
-                    let pv = match -next.qnw(-pc_beta + 1, !is_cut)? {
+                    let pv = match -next.qnw(-pc_beta + 1i8, !is_cut)? {
                         pv if pv < pc_beta || pc_depth < 2.0 => pv,
-                        _ => -next.nw(pc_depth - 1.0, -pc_beta + 1, !is_cut)?,
+                        _ => -next.nw(pc_depth - 1.0, -pc_beta + 1i8, !is_cut)?,
                     };
 
                     drop(next);
@@ -994,7 +994,7 @@ impl<'a> Searcher<'a> {
                         let mut se_score = Score::lower();
                         for n in moves.sorted(self, Some(m)).skip(1) {
                             let mut next = self.next(Some(n));
-                            let pv = -next.nw(se_depth - 1.0, -se_beta + 1, !is_cut)?;
+                            let pv = -next.nw(se_depth - 1.0, -se_beta + 1i8, !is_cut)?;
                             se_score = pv.score().max(se_score);
                             if se_score.min(se_beta) >= beta {
                                 return Ok(pv.truncate());
@@ -1316,7 +1316,7 @@ impl<'a> Searcher<'a> {
                     let aw_depth = depth.cast::<f32>() - Params::aw_fh_reduction(2).min(reduction);
                     let Ok(partial) = self.root(&mut moves, aw_depth, alpha..beta) else {
                         let stats = Stats::new(
-                            depth - 1,
+                            depth - 1i8,
                             self.ctrl.seldepth(),
                             self.ctrl.elapsed(),
                             self.ctrl.visited(),
@@ -1347,7 +1347,7 @@ impl<'a> Searcher<'a> {
                             };
 
                             let stats = Stats::new(
-                                depth - 1,
+                                depth - 1i8,
                                 self.ctrl.seldepth(),
                                 self.ctrl.elapsed(),
                                 self.ctrl.visited(),

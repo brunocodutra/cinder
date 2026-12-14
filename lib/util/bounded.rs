@@ -79,7 +79,9 @@ where
     #[inline(always)]
     fn neg(self) -> Self::Output {
         if size_of::<T::Repr>() <= size_of::<i16>() {
-            i32::neg(self.cast::<i32>()).saturate()
+            self.cast::<i32>().neg().saturate()
+        } else if size_of::<T::Repr>() <= size_of::<i32>() {
+            self.cast::<i64>().neg().saturate()
         } else {
             S(self.get()).neg().0.saturate()
         }
@@ -99,6 +101,10 @@ where
     fn add(self, rhs: U) -> Self::Output {
         if size_of::<T::Repr>() <= size_of::<i16>() && size_of::<U::Repr>() <= size_of::<i16>() {
             i32::add(self.cast::<i32>(), rhs.cast::<i32>()).saturate()
+        } else if size_of::<T::Repr>() <= size_of::<i32>()
+            && size_of::<U::Repr>() <= size_of::<i32>()
+        {
+            i64::add(self.cast::<i64>(), rhs.cast::<i64>()).saturate()
         } else if size_of::<T>() > size_of::<U>() {
             S::add(S(self.get()), S(rhs.cast())).0.saturate()
         } else {
@@ -131,6 +137,10 @@ where
     fn sub(self, rhs: U) -> Self::Output {
         if size_of::<T::Repr>() <= size_of::<i16>() && size_of::<U::Repr>() <= size_of::<i16>() {
             i32::sub(self.cast::<i32>(), rhs.cast::<i32>()).saturate()
+        } else if size_of::<T::Repr>() <= size_of::<i32>()
+            && size_of::<U::Repr>() <= size_of::<i32>()
+        {
+            i64::sub(self.cast::<i64>(), rhs.cast::<i64>()).saturate()
         } else if size_of::<T>() > size_of::<U>() {
             S::sub(S(self.get()), S(rhs.cast())).0.saturate()
         } else {
@@ -163,6 +173,10 @@ where
     fn mul(self, rhs: U) -> Self::Output {
         if size_of::<T::Repr>() <= size_of::<i16>() && size_of::<U::Repr>() <= size_of::<i16>() {
             i32::mul(self.cast::<i32>(), rhs.cast::<i32>()).saturate()
+        } else if size_of::<T::Repr>() <= size_of::<i32>()
+            && size_of::<U::Repr>() <= size_of::<i32>()
+        {
+            i64::mul(self.cast::<i64>(), rhs.cast::<i64>()).saturate()
         } else if size_of::<T>() > size_of::<U>() {
             S::mul(S(self.get()), S(rhs.cast())).0.saturate()
         } else {
@@ -258,9 +272,15 @@ mod tests {
     const unsafe impl Int for Asymmetric {}
 
     #[proptest]
-    fn comparison_coerces(a: Bounded<Asymmetric>, b: i8) {
+    fn comparison_coerces_from_narrower(a: Bounded<Asymmetric>, b: i8) {
         assert_eq!(a == b, a.get() == i16::from(b));
         assert_eq!(a <= b, a.get() <= i16::from(b));
+    }
+
+    #[proptest]
+    fn comparison_coerces_from_wider(a: Bounded<Asymmetric>, b: i32) {
+        assert_eq!(a == b, i32::from(a.get()) == b);
+        assert_eq!(a <= b, i32::from(a.get()) <= b);
     }
 
     #[proptest]
@@ -269,11 +289,11 @@ mod tests {
     }
 
     #[proptest]
-    fn addition_saturates(a: Bounded<Asymmetric>, b: Bounded<i8>) {
-        let r: Asymmetric = i16::saturating_add(a.cast(), b.cast()).saturate();
+    fn addition_saturates(a: Bounded<Asymmetric>, b: Bounded<i32>) {
+        let r: Asymmetric = i32::saturating_add(a.cast(), b.cast()).saturate();
         assert_eq!(a + b, r);
 
-        let r: i8 = i16::saturating_add(b.cast(), a.cast()).saturate();
+        let r: i32 = i32::saturating_add(b.cast(), a.cast()).saturate();
         assert_eq!(b + a, r);
 
         let mut c = a;
@@ -286,11 +306,11 @@ mod tests {
     }
 
     #[proptest]
-    fn subtraction_saturates(a: Bounded<Asymmetric>, b: Bounded<i8>) {
-        let r: Asymmetric = i16::saturating_sub(a.cast(), b.cast()).saturate();
+    fn subtraction_saturates(a: Bounded<Asymmetric>, b: Bounded<i32>) {
+        let r: Asymmetric = i32::saturating_sub(a.cast(), b.cast()).saturate();
         assert_eq!(a - b, r);
 
-        let r: i8 = i16::saturating_sub(b.cast(), a.cast()).saturate();
+        let r: i32 = i32::saturating_sub(b.cast(), a.cast()).saturate();
         assert_eq!(b - a, r);
 
         let mut c = a;
@@ -303,11 +323,11 @@ mod tests {
     }
 
     #[proptest]
-    fn multiplication_saturates(a: Bounded<Asymmetric>, b: Bounded<i8>) {
-        let r: Asymmetric = i16::saturating_mul(a.cast(), b.cast()).saturate();
+    fn multiplication_saturates(a: Bounded<Asymmetric>, b: Bounded<i32>) {
+        let r: Asymmetric = i32::saturating_mul(a.cast(), b.cast()).saturate();
         assert_eq!(a * b, r);
 
-        let r: i8 = i16::saturating_mul(b.cast(), a.cast()).saturate();
+        let r: i32 = i32::saturating_mul(b.cast(), a.cast()).saturate();
         assert_eq!(b * a, r);
 
         let mut c = a;
@@ -322,12 +342,12 @@ mod tests {
     #[proptest]
     fn division_saturates(
         #[filter(#a != 0)] a: Bounded<Asymmetric>,
-        #[filter(#b != 0)] b: Bounded<i8>,
+        #[filter(#b != 0)] b: Bounded<i32>,
     ) {
-        let r: Asymmetric = i16::saturating_div(a.cast(), b.cast()).saturate();
+        let r: Asymmetric = i32::saturating_div(a.cast(), b.cast()).saturate();
         assert_eq!(a / b, r);
 
-        let r: i8 = i16::saturating_div(b.cast(), a.cast()).saturate();
+        let r: i32 = i32::saturating_div(b.cast(), a.cast()).saturate();
         assert_eq!(b / a, r);
 
         let mut c = a;

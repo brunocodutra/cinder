@@ -210,7 +210,8 @@ impl MovePicker {
             let history = searcher.local.histories.butterfly.get(ctx);
             rating = Params::move_rating_history(2).mul_add(history, rating);
 
-            let gives_check = pos.gives_direct_check(m);
+            let role = m.promotion().unwrap_or_else(|| ctx.piece.role());
+            let gives_check = pos.gives_direct_check(role, ctx.whence, ctx.whither);
             rating = Params::move_rating_gives_check(0).mul_add(gives_check.cast(), rating);
             rating = Params::move_rating_is_killer(0).mul_add(killer.contains(m).cast(), rating);
 
@@ -666,7 +667,9 @@ impl<'a> Searcher<'a> {
             };
 
             let pos = &self.stack.pos;
-            let gives_direct_check = pos.gives_direct_check(m);
+            let (wc, wt) = (m.whence(), m.whither());
+            let role = m.promotion().unwrap_or_else(|| pos[wc].role().assume());
+            let gives_direct_check = pos.gives_direct_check(role, wc, wt);
             if !is_check && !gives_direct_check && !tail.is_losing() {
                 let delta = alpha - value;
                 let margin = delta.cast::<f32>() - Params::futility_margin_quiescence(0);
@@ -1038,7 +1041,9 @@ impl<'a> Searcher<'a> {
             };
 
             let pos = &self.stack.pos;
-            let gives_direct_check = pos.gives_direct_check(m);
+            let ctx = MoveContext::new(pos, m);
+            let role = m.promotion().unwrap_or_else(|| ctx.piece.role());
+            let gives_direct_check = pos.gives_direct_check(role, ctx.whence, ctx.whither);
             if !IS_PV && !is_check && !gives_direct_check && !tail.is_losing() {
                 let lmp = convolve([
                     (1.0, Params::lmp_scalar(..)),
@@ -1081,7 +1086,6 @@ impl<'a> Searcher<'a> {
             let corrplexity = correction * correction.mul_add(gamma, delta).sigmoid();
             lmr = Params::lmr_corrplexity(0).mul_add(corrplexity, lmr);
 
-            let ctx = MoveContext::new(pos, m);
             let butterfly = self.local.histories.butterfly.get(ctx);
             lmr = Params::lmr_butterfly(0).mul_add(butterfly, lmr);
 

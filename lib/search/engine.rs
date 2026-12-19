@@ -138,8 +138,7 @@ struct SharedData {
 
 #[derive(Debug, Zeroable)]
 struct Histories {
-    attacker: AttackerHistory,
-    defender: DefenderHistory,
+    piece_to: PieceToHistory,
     butterfly: ButterflyHistory,
     continuation: ContinuationHistory,
 }
@@ -168,8 +167,8 @@ struct Stack {
     pos: Evaluator,
     ctx: [Option<MoveContext>; Ply::LEN],
     attention: Option<NonNull<Nodes>>,
-    continuation: [Option<NonNull<PieceToHistory>>; Ply::LEN],
-    correction: [Option<NonNull<PieceToCorrection>>; Ply::LEN],
+    continuation: [Option<NonNull<Reply>>; Ply::LEN],
+    correction: [Option<NonNull<Reply>>; Ply::LEN],
     killers: [Killers; Ply::LEN],
     eval: [f32; Ply::LEN],
     cuts: [u32; Ply::LEN],
@@ -227,14 +226,14 @@ impl Stack {
 
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    fn continuation(&self, i: usize) -> Option<NonNull<PieceToHistory>> {
+    fn continuation(&self, i: usize) -> Option<NonNull<Reply>> {
         let idx = self.pos.ply().cast::<usize>().wrapping_sub(i);
         self.continuation.get(idx).copied().flatten()
     }
 
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    fn correction(&self, i: usize) -> Option<NonNull<PieceToCorrection>> {
+    fn correction(&self, i: usize) -> Option<NonNull<Reply>> {
         let idx = self.pos.ply().cast::<usize>().wrapping_sub(i);
         self.correction.get(idx).copied().flatten()
     }
@@ -293,32 +292,27 @@ impl MovePicker {
         for (&m, r) in self.assume().unrated_with_head(head) {
             let mut rating = 0.0;
 
-            let ctx = MoveContext::new_with(&ctx, pos, m);
-            let history = searcher.local.histories.attacker.get(ctx);
-            rating = Params::move_rating_history(0).fma(history, rating);
-            let history = searcher.local.histories.defender.get(ctx);
-            rating = Params::move_rating_history(1).fma(history, rating);
-            let history = searcher.local.histories.butterfly.get(ctx);
-            rating = Params::move_rating_history(2).fma(history, rating);
+            let ctx = MoveContext::new(ctx, pos, m);
+            let piece_to = searcher.local.histories.piece_to.get(ctx);
+            rating = Params::move_rating_history(0).fma(piece_to, rating);
+            let butterfly = searcher.local.histories.butterfly.get(ctx);
+            rating = Params::move_rating_history(1).fma(butterfly, rating);
 
             let role = m.promotion().unwrap_or_else(|| ctx.piece.role());
             let gives_check = pos.gives_direct_check(role, ctx.whence, ctx.whither);
             rating = Params::move_rating_gives_check(0).fma(gives_check.cast(), rating);
-            rating = Params::move_rating_is_killer(0).fma(killer.contains(m).cast(), rating);
 
             if ctx.is_quiet {
-                let history = continuation1.get(ctx);
-                rating = Params::move_rating_continuation(0).fma(history, rating);
-                let history = continuation2.get(ctx);
-                rating = Params::move_rating_continuation(1).fma(history, rating);
-                let history = continuation4.get(ctx);
-                rating = Params::move_rating_continuation(3).fma(history, rating);
-            } else {
-                let gamma = *Params::move_rating_see(0);
-                let delta = *Params::move_rating_see(1);
-                if pos.is_gaining(m, *Params::move_rating_see(2)) {
-                    rating += gamma.fma(pos.gain(m), delta);
-                }
+                rating = Params::move_rating_is_killer(0).fma(killer.contains(m).cast(), rating);
+                let continuation1 = continuation1.get(ctx);
+                rating = Params::move_rating_continuation(0).fma(continuation1, rating);
+                let continuation2 = continuation2.get(ctx);
+                rating = Params::move_rating_continuation(1).fma(continuation2, rating);
+                let continuation4 = continuation4.get(ctx);
+                rating = Params::move_rating_continuation(3).fma(continuation4, rating);
+            } else if pos.is_gaining(m, 0.0) {
+                rating += Rating::MAX.cast::<f32>() / 2.0;
+                rating += pos.gain(m);
             }
 
             *r = rating.saturate();
@@ -394,7 +388,7 @@ impl<'a> Searcher<'a> {
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
     fn update_history(&mut self, depth: f32, best: Move, moves: &RatedMoves) {
         let pos = &self.stack.pos;
-        let best_ctx = MoveContext::new(pos, best);
+        let best_ctx = MoveContext::new(PositionContext::new(pos), pos, best);
         let mut continuation1 = self.stack.continuation(1);
         let mut continuation2 = self.stack.continuation(2);
 
@@ -405,8 +399,7 @@ impl<'a> Searcher<'a> {
             *Params::history_bonus_limits(1),
         );
 
-        self.local.histories.attacker.update(best_ctx, bonus);
-        self.local.histories.defender.update(best_ctx, bonus);
+        self.local.histories.piece_to.update(best_ctx, bonus);
         self.local.histories.butterfly.update(best_ctx, bonus);
 
         if best_ctx.is_quiet {
@@ -423,17 +416,15 @@ impl<'a> Searcher<'a> {
 
         let mut decay = 1.0;
         for m in moves.iter().take_while(|m| **m != best) {
-            let ctx = MoveContext::new_with(&best_ctx, pos, *m);
+            let ctx = MoveContext::new(*best_ctx, pos, *m);
 
             if !ctx.is_quiet {
-                self.local.histories.attacker.update(ctx, malus);
-                self.local.histories.defender.update(ctx, malus);
+                self.local.histories.piece_to.update(ctx, malus);
                 self.local.histories.butterfly.update(ctx, malus);
             } else {
                 let decayed_malus = malus / decay;
                 decay += Params::history_malus_decay(0);
-                self.local.histories.attacker.update(ctx, decayed_malus);
-                self.local.histories.defender.update(ctx, decayed_malus);
+                self.local.histories.piece_to.update(ctx, decayed_malus);
                 self.local.histories.butterfly.update(ctx, decayed_malus);
 
                 if best_ctx.is_quiet {
@@ -604,8 +595,10 @@ impl<'a> Searcher<'a> {
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
     fn next(&mut self, m: Option<Move>) -> RecursionGuard<'_, 'a> {
         let ply = self.stack.pos.ply();
+        let ctx = PositionContext::new(&self.stack.pos);
+
         self.stack.ctx[ply] = match m {
-            Some(m) => Some(MoveContext::new(&self.stack.pos, m)),
+            Some(m) => Some(MoveContext::new(ctx, &self.stack.pos, m)),
             None => None,
         };
 
@@ -751,8 +744,8 @@ impl<'a> Searcher<'a> {
             let pos = &self.stack.pos;
             let (wc, wt) = (m.whence(), m.whither());
             let role = m.promotion().unwrap_or_else(|| pos[wc].role().assume());
-            let gives_direct_check = pos.gives_direct_check(role, wc, wt);
-            if !is_check && !gives_direct_check && !tail.is_losing() {
+            let gives_check = pos.gives_direct_check(role, wc, wt);
+            if !is_check && !gives_check && !tail.is_losing() {
                 let delta = alpha.cast::<f32>() - eval;
                 let margin = delta - Params::futility_margin_quiescence(0);
                 if margin >= 0.0 && !pos.is_gaining(m, margin) {
@@ -1118,6 +1111,7 @@ impl<'a> Searcher<'a> {
             }
         };
 
+        let ctx = PositionContext::new(&self.stack.pos);
         for (index, m) in moves.sorted(self, Some(head)).skip(1).enumerate() {
             let alpha = match tail.score() {
                 s if s >= beta => break,
@@ -1125,10 +1119,10 @@ impl<'a> Searcher<'a> {
             };
 
             let pos = &self.stack.pos;
-            let ctx = MoveContext::new(pos, m);
+            let ctx = MoveContext::new(ctx, pos, m);
             let role = m.promotion().unwrap_or_else(|| ctx.piece.role());
-            let gives_direct_check = pos.gives_direct_check(role, ctx.whence, ctx.whither);
-            if !IS_PV && !is_check && !gives_direct_check && !tail.is_losing() {
+            let gives_check = pos.gives_direct_check(role, ctx.whence, ctx.whither);
+            if !IS_PV && !is_check && !gives_check && !tail.is_losing() {
                 let lmp = convolve([
                     (1.0, Params::lmp_scalar(..)),
                     (depth.powi(2), Params::lmp_depth(..)),
@@ -1143,7 +1137,7 @@ impl<'a> Searcher<'a> {
             let mut lmr = Self::lmr(depth, index);
             let lmr_depth = (depth - lmr).max(0.0);
 
-            if !is_check && !gives_direct_check && !tail.is_losing() {
+            if !is_check && !gives_check && !tail.is_losing() {
                 if depth < *Params::futility_depth_limit(0) {
                     let futility = convolve([
                         (1.0, Params::futility_margin_scalar(..)),
@@ -1173,20 +1167,17 @@ impl<'a> Searcher<'a> {
             let butterfly = self.local.histories.butterfly.get(ctx);
             lmr = Params::lmr_butterfly(0).fma(butterfly, lmr);
 
-            let is_quiet = ctx.is_quiet;
-            if is_quiet && pos.ply() > 0 {
+            if ctx.is_quiet && pos.ply() > 0 {
                 let counter = self.stack.continuation(1).get(ctx);
                 lmr = Params::lmr_counter(0).fma(counter, lmr);
             }
 
-            if is_quiet && pos.ply() > 1 {
+            if ctx.is_quiet && pos.ply() > 1 {
                 let followup = self.stack.continuation(2).get(ctx);
                 lmr = Params::lmr_followup(0).fma(followup, lmr);
             }
 
             let mut next = self.next(Some(m));
-            let gives_check = next.stack.pos.is_check();
-            let raised_alpha = tail >= alpha;
 
             lmr += lmr_not_root([
                 true,
@@ -1199,10 +1190,10 @@ impl<'a> Searcher<'a> {
                 is_fh,
                 is_improving,
                 was_quiet,
-                is_quiet,
+                ctx.is_quiet,
                 is_check,
-                gives_check,
-                raised_alpha,
+                next.stack.pos.is_check(),
+                tail >= alpha,
             ]);
 
             let next_depth = (depth - 1.0).max(0.0);
@@ -1279,6 +1270,7 @@ impl<'a> Searcher<'a> {
         drop(next);
 
         moves.rate(self, Some(head));
+        let ctx = PositionContext::new(&self.stack.pos);
         for (index, m) in moves.sorted(self, Some(head)).skip(1).enumerate() {
             let alpha = match tail.score() {
                 s if s >= beta => break,
@@ -1296,22 +1288,19 @@ impl<'a> Searcher<'a> {
             let corrplexity = correction * correction.fma(gamma, delta).sigmoid();
             lmr = Params::lmr_corrplexity(0).fma(corrplexity, lmr);
 
-            let ctx = MoveContext::new(pos, m);
+            let ctx = MoveContext::new(ctx, pos, m);
             let butterfly = self.local.histories.butterfly.get(ctx);
             lmr = Params::lmr_butterfly(0).fma(butterfly, lmr);
 
             let mut next = self.next(Some(m));
-            let gives_check = next.stack.pos.is_check();
-            let raised_alpha = tail >= alpha;
-            let is_quiet = ctx.is_quiet;
 
             lmr += lmr_is_root([
                 true,
                 was_quiet,
-                is_quiet,
+                ctx.is_quiet,
                 is_check,
-                gives_check,
-                raised_alpha,
+                next.stack.pos.is_check(),
+                tail >= alpha,
             ]);
 
             let next_depth = (depth - 1.0).max(0.0);

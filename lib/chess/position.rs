@@ -920,8 +920,8 @@ impl Position {
 
         let victim = self[wt];
         let ksqs = [Color::White, Color::Black].map(|c| self.king(c));
-        let dst = m.promotion().map_or(src, |promotion| {
-            Place::new(Piece::new(promotion, !self.turn()), src.idx().assume())
+        let dst = m.promotion().map_or(src, |r| {
+            Place::new(Piece::new(r, !self.turn()), src.idx().assume())
         });
 
         if !victim.is_empty() {

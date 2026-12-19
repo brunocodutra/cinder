@@ -221,7 +221,7 @@ params! {
     minor_correction: [9.293415],
     major_correction: [11.701546],
     pieces_correction: [16.800493],
-    history_correction: [12.459983, 13.585891],
+    history_correction: [13.585891],
     continuation_correction: [11.196399, 7.504085],
     correction_gradient: [0.0005516094, -0.21156867, 0.26831418],
     history_bonus: [0.04960208, -0.022677926],

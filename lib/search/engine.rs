@@ -467,12 +467,6 @@ impl<'a> Searcher<'a> {
         let ctx = CorrectionContext::new(pos, zbs.black);
         self.local.corrections.black.update(ctx, gradient);
 
-        if ply >= 1 {
-            let key = self.stack.zobrists(1).hash ^ zbs.hash;
-            let ctx = CorrectionContext::new(pos, key);
-            self.local.corrections.history.update(ctx, gradient);
-        }
-
         if ply >= 2 {
             let key = self.stack.zobrists(2).hash ^ zbs.hash;
             let ctx = CorrectionContext::new(pos, key);
@@ -510,16 +504,9 @@ impl<'a> Searcher<'a> {
         correction = Params::pieces_correction(0).fma(black, correction);
 
         if ply >= 2 {
-            let ctx = CorrectionContext::new(pos, self.stack.zobrists(1).hash ^ zbs.hash);
-            let history1 = self.local.corrections.history.get(ctx);
             let ctx = CorrectionContext::new(pos, self.stack.zobrists(2).hash ^ zbs.hash);
             let history2 = self.local.corrections.history.get(ctx);
-            correction = Params::history_correction(0).fma(history1, correction);
-            correction = Params::history_correction(1).fma(history2, correction);
-        } else if ply >= 1 {
-            let ctx = CorrectionContext::new(pos, self.stack.zobrists(1).hash ^ zbs.hash);
-            let history1 = self.local.corrections.history.get(ctx);
-            correction = Params::history_correction(0).fma(history1, correction);
+            correction = Params::history_correction(0).fma(history2, correction);
         }
 
         if let Some(ctx) = self.stack.ctx(1) {

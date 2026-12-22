@@ -49,7 +49,7 @@ const impl<T> Assume for Option<T> {
     #[track_caller]
     #[inline(always)]
     fn assume(self) -> Self::Assumed {
-        debug_assert!(self.is_some());
+        self.is_some().assume();
 
         // Definitely not safe, but we'll assume unit tests will catch everything.
         unsafe { self.unwrap_unchecked() }
@@ -62,7 +62,7 @@ const impl<T, E> Assume for Result<T, E> {
     #[track_caller]
     #[inline(always)]
     fn assume(self) -> Self::Assumed {
-        debug_assert!(self.is_ok());
+        self.is_ok().assume();
 
         // Definitely not safe, but we'll assume unit tests will catch everything.
         unsafe { self.unwrap_unchecked() }

@@ -138,8 +138,9 @@ struct SharedData {
 
 #[derive(Debug, Zeroable)]
 struct Histories {
-    piece_to: PieceToHistory,
     butterfly: ButterflyHistory,
+    noisy: NoisyHistory,
+    quiet: QuietHistory,
     continuation: ContinuationHistory,
 }
 
@@ -167,8 +168,8 @@ struct Stack {
     pos: Evaluator,
     ctx: [Option<MoveContext>; Ply::LEN],
     attention: Option<NonNull<Nodes>>,
-    continuation: [Option<NonNull<Reply>>; Ply::LEN],
-    correction: [Option<NonNull<Reply>>; Ply::LEN],
+    continuation: [Option<NonNull<PieceToHistory>>; Ply::LEN],
+    correction: [Option<NonNull<PieceToHistory>>; Ply::LEN],
     killers: [Killers; Ply::LEN],
     eval: [f32; Ply::LEN],
     cuts: [u32; Ply::LEN],
@@ -226,14 +227,14 @@ impl Stack {
 
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    fn continuation(&self, i: usize) -> Option<NonNull<Reply>> {
+    fn continuation(&self, i: usize) -> Option<NonNull<PieceToHistory>> {
         let idx = self.pos.ply().cast::<usize>().wrapping_sub(i);
         self.continuation.get(idx).copied().flatten()
     }
 
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    fn correction(&self, i: usize) -> Option<NonNull<Reply>> {
+    fn correction(&self, i: usize) -> Option<NonNull<PieceToHistory>> {
         let idx = self.pos.ply().cast::<usize>().wrapping_sub(i);
         self.correction.get(idx).copied().flatten()
     }
@@ -283,37 +284,39 @@ impl MovePicker {
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
     fn rate(&mut self, searcher: &Searcher<'_>, head: Option<Move>) {
         let pos = &searcher.stack.pos;
-        let ctx = PositionContext::new(pos);
-        let killer = searcher.stack.killers[pos.ply()];
         let continuation1 = searcher.stack.continuation(1);
         let continuation2 = searcher.stack.continuation(2);
         let continuation4 = searcher.stack.continuation(4);
+        let killer = searcher.stack.killers[pos.ply()];
 
+        let ctx = PositionContext::new(pos);
         for (&m, r) in self.assume().unrated_with_head(head) {
             let mut rating = 0.0;
 
             let ctx = MoveContext::new(ctx, pos, m);
-            let piece_to = searcher.local.histories.piece_to.get(ctx);
-            rating = Params::move_rating_history(0).fma(piece_to, rating);
             let butterfly = searcher.local.histories.butterfly.get(ctx);
-            rating = Params::move_rating_history(1).fma(butterfly, rating);
+            rating = Params::move_rating_butterfly_history(0).fma(butterfly, rating);
+
+            if ctx.is_quiet {
+                let quiet = searcher.local.histories.quiet.get(ctx);
+                rating = Params::move_rating_quiet_history(0).fma(quiet, rating);
+                rating = Params::move_rating_continuation(0).fma(continuation1.get(ctx), rating);
+                rating = Params::move_rating_continuation(1).fma(continuation2.get(ctx), rating);
+                rating = Params::move_rating_continuation(3).fma(continuation4.get(ctx), rating);
+                rating = Params::move_rating_is_killer(0).fma(killer.contains(m).cast(), rating);
+            } else {
+                let noisy = searcher.local.histories.noisy.get(ctx);
+                rating = Params::move_rating_noisy_history(0).fma(noisy, rating);
+
+                if pos.is_gaining(m, 0.0) {
+                    rating += Rating::MAX.cast::<f32>() / 2.0;
+                    rating += pos.gain(m);
+                }
+            }
 
             let role = m.promotion().unwrap_or_else(|| ctx.piece.role());
             let gives_check = pos.gives_direct_check(role, ctx.whence, ctx.whither);
             rating = Params::move_rating_gives_check(0).fma(gives_check.cast(), rating);
-
-            if ctx.is_quiet {
-                rating = Params::move_rating_is_killer(0).fma(killer.contains(m).cast(), rating);
-                let continuation1 = continuation1.get(ctx);
-                rating = Params::move_rating_continuation(0).fma(continuation1, rating);
-                let continuation2 = continuation2.get(ctx);
-                rating = Params::move_rating_continuation(1).fma(continuation2, rating);
-                let continuation4 = continuation4.get(ctx);
-                rating = Params::move_rating_continuation(3).fma(continuation4, rating);
-            } else if pos.is_gaining(m, 0.0) {
-                rating += Rating::MAX.cast::<f32>() / 2.0;
-                rating += pos.gain(m);
-            }
 
             *r = rating.saturate();
         }
@@ -388,7 +391,6 @@ impl<'a> Searcher<'a> {
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
     fn update_history(&mut self, depth: f32, best: Move, moves: &RatedMoves) {
         let pos = &self.stack.pos;
-        let best_ctx = MoveContext::new(PositionContext::new(pos), pos, best);
         let mut continuation1 = self.stack.continuation(1);
         let mut continuation2 = self.stack.continuation(2);
 
@@ -399,12 +401,20 @@ impl<'a> Searcher<'a> {
             *Params::history_bonus_limits(1),
         );
 
-        self.local.histories.piece_to.update(best_ctx, bonus);
-        self.local.histories.butterfly.update(best_ctx, bonus);
+        let best_ctx = MoveContext::new(PositionContext::new(pos), pos, best);
+        let delta = bonus * Params::butterfly_history_gradient(0);
+        self.local.histories.butterfly.update(best_ctx, delta);
 
-        if best_ctx.is_quiet {
-            continuation1.update(best_ctx, bonus);
-            continuation2.update(best_ctx, bonus);
+        if !best_ctx.is_quiet {
+            let delta = bonus * Params::noisy_history_gradient(0);
+            self.local.histories.noisy.update(best_ctx, delta);
+        } else {
+            let delta = bonus * Params::quiet_history_gradient(0);
+            self.local.histories.quiet.update(best_ctx, delta);
+            let delta = bonus * Params::continuation1_gradient(0);
+            continuation1.update(best_ctx, delta);
+            let delta = bonus * Params::continuation2_gradient(0);
+            continuation2.update(best_ctx, delta);
         }
 
         let gamma = *Params::history_malus(0);
@@ -414,23 +424,26 @@ impl<'a> Searcher<'a> {
             *Params::history_malus_limits(1),
         );
 
-        let mut decay = 1.0;
+        let mut decay = [1.0, 1.0];
         for m in moves.iter().take_while(|m| **m != best) {
             let ctx = MoveContext::new(*best_ctx, pos, *m);
+            let malus = malus / decay[ctx.is_quiet as usize];
+            decay[ctx.is_quiet as usize] += Params::history_malus_decay(ctx.is_quiet as usize);
 
             if !ctx.is_quiet {
-                self.local.histories.piece_to.update(ctx, malus);
-                self.local.histories.butterfly.update(ctx, malus);
-            } else {
-                let decayed_malus = malus / decay;
-                decay += Params::history_malus_decay(0);
-                self.local.histories.piece_to.update(ctx, decayed_malus);
-                self.local.histories.butterfly.update(ctx, decayed_malus);
-
-                if best_ctx.is_quiet {
-                    continuation1.update(ctx, decayed_malus);
-                    continuation2.update(ctx, decayed_malus);
-                }
+                let delta = malus * Params::butterfly_history_gradient(1);
+                self.local.histories.butterfly.update(ctx, delta);
+                let delta = malus * Params::noisy_history_gradient(1);
+                self.local.histories.noisy.update(ctx, delta);
+            } else if best_ctx.is_quiet {
+                let delta = malus * Params::butterfly_history_gradient(1);
+                self.local.histories.butterfly.update(ctx, delta);
+                let delta = malus * Params::quiet_history_gradient(1);
+                self.local.histories.quiet.update(ctx, delta);
+                let delta = malus * Params::continuation1_gradient(1);
+                continuation1.update(ctx, delta);
+                let delta = malus * Params::continuation2_gradient(1);
+                continuation2.update(ctx, delta);
             }
         }
     }
@@ -595,11 +608,12 @@ impl<'a> Searcher<'a> {
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
     fn next(&mut self, m: Option<Move>) -> RecursionGuard<'_, 'a> {
         let ply = self.stack.pos.ply();
-        let ctx = PositionContext::new(&self.stack.pos);
-
         self.stack.ctx[ply] = match m {
-            Some(m) => Some(MoveContext::new(ctx, &self.stack.pos, m)),
             None => None,
+            Some(m) => {
+                let ctx = PositionContext::new(&self.stack.pos);
+                Some(MoveContext::new(ctx, &self.stack.pos, m))
+            }
         };
 
         self.stack.continuation[ply] = match self.stack.ctx[ply] {
@@ -1225,11 +1239,13 @@ impl<'a> Searcher<'a> {
         let tpos = Transposition::new(score, depth.truncate(), Some(head), IS_PV || was_pv);
         self.shared.tt.store(self.stack.pos.zobrists().tt(), tpos);
 
-        if matches!(score, ScoreBound::Lower(_)) {
+        if !matches!(score, ScoreBound::Upper(_)) {
             self.update_history(depth, head, moves.assume());
-            self.stack.cuts[ply] += 1;
-            if head.is_quiet() {
-                self.stack.killers[ply].insert(head);
+            if matches!(score, ScoreBound::Lower(_)) {
+                self.stack.cuts[ply] += 1;
+                if head.is_quiet() {
+                    self.stack.killers[ply].insert(head);
+                }
             }
         }
 
@@ -1324,10 +1340,13 @@ impl<'a> Searcher<'a> {
         let tpos = Transposition::new(score, depth.truncate(), Some(head), true);
         self.shared.tt.store(self.stack.pos.zobrists().tt(), tpos);
 
-        if matches!(score, ScoreBound::Lower(_)) {
+        if !matches!(score, ScoreBound::Upper(_)) {
             self.update_history(depth, head, moves.assume());
-            if head.is_quiet() {
-                self.stack.killers[0].insert(head);
+            if matches!(score, ScoreBound::Lower(_)) {
+                self.stack.cuts[0] += 1;
+                if head.is_quiet() {
+                    self.stack.killers[0].insert(head);
+                }
             }
         }
 

@@ -1,10 +1,9 @@
 use crate::nnue::{Accumulator, Layer};
-use crate::util::{Assume, Num};
+use crate::util::Num;
 use bytemuck::{Zeroable, zeroed};
 use derive_more::with_trait::{Deref, DerefMut};
-use std::mem;
-use std::ops::BitAnd;
 use std::sync::{LazyLock, Mutex};
+use std::{mem, ops::BitAnd};
 
 /// An Activation mask.
 ///
@@ -48,11 +47,11 @@ static MASKS: ActivationHistory =
 impl ActivationHistory {
     /// Records a mask for this activation.
     pub fn record(active: &[u8; Accumulator::LEN]) {
-        MASKS.lock().assume().push(ActivationMask::new(active));
+        MASKS.lock().unwrap().push(ActivationMask::new(active));
     }
 
     /// Takes recorded activation masks.
     pub fn take() -> Vec<ActivationMask> {
-        mem::take(&mut *MASKS.lock().assume())
+        mem::take(&mut *MASKS.lock().unwrap())
     }
 }

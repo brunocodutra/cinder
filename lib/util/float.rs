@@ -62,7 +62,7 @@ macro_rules! impl_float_repr_for {
             #[inline(always)]
             fn clip(self, min: Self, max: Self) -> Self {
                 debug_assert!(min <= max);
-                <$f>::clamp(self, min, max)
+                self.max(min).min(max)
             }
 
             #[inline(always)]

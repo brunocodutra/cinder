@@ -466,9 +466,9 @@ impl Evaluator {
             let mut idx = ply;
 
             loop {
-                match self.pending[side][idx] {
+                match unsafe { self.pending[side].get_unchecked(idx) } {
                     Pending::None => break start[side] = idx,
-                    Pending::Update => idx = idx.checked_sub(1).assume(),
+                    Pending::Update => idx -= 1,
                     Pending::Refresh => {
                         self.refresh(side, Num::new(idx.cast()));
                         break start[side] = idx;

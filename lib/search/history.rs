@@ -78,14 +78,14 @@ impl Default for ButterflyHistory {
 impl ButterflyHistory {
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    fn graviton_ref(&self, ctx: MoveContext) -> &Graviton {
+    fn get_ref(&self, ctx: MoveContext) -> &Graviton {
         &self.0[ctx.turn][ctx.is_check as usize][ctx.is_quiet as usize][ctx.whence][ctx.whither]
             [ctx.whence_is_attacked as usize][ctx.whither_is_attacked as usize]
     }
 
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    fn graviton_mut(&mut self, ctx: MoveContext) -> &mut Graviton {
+    fn get_mut(&mut self, ctx: MoveContext) -> &mut Graviton {
         &mut self.0[ctx.turn][ctx.is_check as usize][ctx.is_quiet as usize][ctx.whence][ctx.whither]
             [ctx.whence_is_attacked as usize][ctx.whither_is_attacked as usize]
     }
@@ -97,23 +97,20 @@ impl Statistics<MoveContext> for ButterflyHistory {
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
     fn get(&self, ctx: MoveContext) -> <Self::Stat as Stat>::Value {
-        self.graviton_ref(ctx).get()
+        self.get_ref(ctx).get()
     }
 
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
     fn update(&mut self, ctx: MoveContext, delta: <Self::Stat as Stat>::Value) {
-        self.graviton_mut(ctx).update(delta);
+        self.get_mut(ctx).update(delta);
     }
 }
 
-/// Historical statistics about [`Move`]s in piece-to form.
+/// Historical statistics about a [`Move`] in piece-to form.
 #[derive(Debug, Zeroable)]
 #[debug("PieceToHistory")]
-pub struct PieceToHistory {
-    noisy: [PieceTo<[[Graviton; Role::LEN]; 2]>; 2],
-    quiet: [PieceTo<[Graviton; 2]>; 2],
-}
+pub struct PieceToHistory(PieceTo<Graviton>);
 
 impl Default for PieceToHistory {
     #[inline(always)]
@@ -122,61 +119,7 @@ impl Default for PieceToHistory {
     }
 }
 
-impl PieceToHistory {
-    #[inline(always)]
-    #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    fn graviton_ref(&self, ctx: MoveContext) -> &Graviton {
-        if ctx.is_quiet {
-            &self.quiet[ctx.is_check as usize][ctx.piece][ctx.whither]
-                [ctx.whither_is_attacked as usize]
-        } else {
-            &self.noisy[ctx.is_check as usize][ctx.piece][ctx.whither]
-                [ctx.whither_is_attacked as usize][ctx.victim]
-        }
-    }
-
-    #[inline(always)]
-    #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    fn graviton_mut(&mut self, ctx: MoveContext) -> &mut Graviton {
-        if ctx.is_quiet {
-            &mut self.quiet[ctx.is_check as usize][ctx.piece][ctx.whither]
-                [ctx.whither_is_attacked as usize]
-        } else {
-            &mut self.noisy[ctx.is_check as usize][ctx.piece][ctx.whither]
-                [ctx.whither_is_attacked as usize][ctx.victim]
-        }
-    }
-}
-
 impl Statistics<MoveContext> for PieceToHistory {
-    type Stat = Graviton;
-
-    #[inline(always)]
-    #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    fn get(&self, ctx: MoveContext) -> <Self::Stat as Stat>::Value {
-        self.graviton_ref(ctx).get()
-    }
-
-    #[inline(always)]
-    #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    fn update(&mut self, ctx: MoveContext, delta: <Self::Stat as Stat>::Value) {
-        self.graviton_mut(ctx).update(delta);
-    }
-}
-
-/// Historical statistics about a [`Move`] in reply to another.
-#[derive(Debug, Zeroable)]
-#[debug("Reply")]
-pub struct Reply(PieceTo<Graviton>);
-
-impl Default for Reply {
-    #[inline(always)]
-    fn default() -> Self {
-        zeroed()
-    }
-}
-
-impl Statistics<MoveContext> for Reply {
     type Stat = Graviton;
 
     #[inline(always)]
@@ -192,10 +135,67 @@ impl Statistics<MoveContext> for Reply {
     }
 }
 
+/// Historical statistics about noisy [`Move`]s in relation to their victims.
+#[derive(Debug, Zeroable)]
+#[debug("NoisyHistory")]
+pub struct NoisyHistory([[[PieceToHistory; 2]; Role::LEN]; 2]);
+
+impl Default for NoisyHistory {
+    #[inline(always)]
+    fn default() -> Self {
+        zeroed()
+    }
+}
+
+impl Statistics<MoveContext> for NoisyHistory {
+    type Stat = Graviton;
+
+    #[inline(always)]
+    #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
+    fn get(&self, ctx: MoveContext) -> <Self::Stat as Stat>::Value {
+        self.0[ctx.is_check as usize][ctx.victim][ctx.whither_is_attacked as usize].get(ctx)
+    }
+
+    #[inline(always)]
+    #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
+    fn update(&mut self, ctx: MoveContext, delta: <Self::Stat as Stat>::Value) {
+        self.0[ctx.is_check as usize][ctx.victim][ctx.whither_is_attacked as usize]
+            .update(ctx, delta);
+    }
+}
+
+/// Historical statistics about quiet [`Move`]s.
+#[derive(Debug, Zeroable)]
+#[debug("QuietHistory")]
+pub struct QuietHistory([[PieceToHistory; 2]; 2]);
+
+impl Default for QuietHistory {
+    #[inline(always)]
+    fn default() -> Self {
+        zeroed()
+    }
+}
+
+impl Statistics<MoveContext> for QuietHistory {
+    type Stat = Graviton;
+
+    #[inline(always)]
+    #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
+    fn get(&self, ctx: MoveContext) -> <Self::Stat as Stat>::Value {
+        self.0[ctx.is_check as usize][ctx.whither_is_attacked as usize].get(ctx)
+    }
+
+    #[inline(always)]
+    #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
+    fn update(&mut self, ctx: MoveContext, delta: <Self::Stat as Stat>::Value) {
+        self.0[ctx.is_check as usize][ctx.whither_is_attacked as usize].update(ctx, delta);
+    }
+}
+
 /// Historical statistics about [`Move`] continuations.
 #[derive(Debug)]
 #[debug("ContinuationHistory")]
-pub struct ContinuationHistory(SyncUnsafeCell<[PieceTo<[Reply; 2]>; 2]>);
+pub struct ContinuationHistory(SyncUnsafeCell<[PieceTo<[PieceToHistory; 2]>; 2]>);
 
 unsafe impl Zeroable for ContinuationHistory {}
 
@@ -209,7 +209,7 @@ impl Default for ContinuationHistory {
 impl ContinuationHistory {
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    pub fn get(&self, ctx: MoveContext) -> NonNull<Reply> {
+    pub fn get(&self, ctx: MoveContext) -> NonNull<PieceToHistory> {
         unsafe {
             NonNull::new_unchecked(addr_of_mut!(
                 (*self.0.get())[ctx.is_quiet as usize][ctx.piece as usize][ctx.whither as usize]
@@ -280,7 +280,7 @@ where
 /// Learned corrections to evaluation relative to historical move pairs.
 #[derive(Debug)]
 #[debug("ContinuationCorrection")]
-pub struct ContinuationCorrection(SyncUnsafeCell<[[[[Reply; 2]; 64]; 6]; 2]>);
+pub struct ContinuationCorrection(SyncUnsafeCell<[[[[PieceToHistory; 2]; 64]; 6]; 2]>);
 
 unsafe impl Zeroable for ContinuationCorrection {}
 
@@ -294,7 +294,7 @@ impl Default for ContinuationCorrection {
 impl ContinuationCorrection {
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    pub fn get(&self, ctx: MoveContext) -> NonNull<Reply> {
+    pub fn get(&self, ctx: MoveContext) -> NonNull<PieceToHistory> {
         unsafe {
             NonNull::new_unchecked(addr_of_mut!(
                 (*self.0.get())[ctx.is_check as usize][ctx.piece.role() as usize]

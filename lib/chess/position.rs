@@ -666,6 +666,21 @@ impl Position {
         self.by_piece(Piece::new(Role::Pawn, side))
     }
 
+    /// The [`Outcome`] of the game in case this position is final.
+    #[inline(always)]
+    #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
+    pub fn outcome(&self) -> Option<Outcome> {
+        if self.is_checkmate() {
+            Some(Outcome::Checkmate)
+        } else if self.is_stalemate() {
+            Some(Outcome::Stalemate)
+        } else if self.is_draw_by_50_move_rule() {
+            Some(Outcome::Draw)
+        } else {
+            None
+        }
+    }
+
     /// Whether the game is a draw by the 50-move rule.
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
@@ -703,19 +718,11 @@ impl Position {
         }
     }
 
-    /// The [`Outcome`] of the game in case this position is final.
+    /// Whether this move is zeroing.
     #[inline(always)]
     #[cfg_attr(feature = "no_panic", no_panic::no_panic)]
-    pub fn outcome(&self) -> Option<Outcome> {
-        if self.is_checkmate() {
-            Some(Outcome::Checkmate)
-        } else if self.is_stalemate() {
-            Some(Outcome::Stalemate)
-        } else if self.is_draw_by_50_move_rule() {
-            Some(Outcome::Draw)
-        } else {
-            None
-        }
+    pub fn is_zeroing(&self, m: Move) -> bool {
+        m.is_noisy() || self[m.whence()].role() == Some(Role::Pawn)
     }
 
     /// Whether a [`Move`] checks the opposing king directly.

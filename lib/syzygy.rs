@@ -60,35 +60,25 @@ impl Syzygy {
         self.hits.store(0, Ordering::Relaxed);
     }
 
-    /// This [`Position`]'s [`Wdl`] if immediately following a zeroing move.
-    #[inline(always)]
-    pub fn wdl_after_zeroing(&self, pos: &Position) -> Option<Wdl> {
-        if pos.halfmove() == 0 {
-            self.wdl(pos)
-        } else {
-            None
-        }
-    }
-
-    /// This [`Position`]'s [`Wdl`].
-    #[inline(always)]
-    pub fn wdl(&self, pos: &Position) -> Option<Wdl> {
-        if self.max_pieces() >= pos.occupied().count() as usize {
-            let probe = self.tablebase.probe(pos)?;
-            self.hits.fetch_add(1, Ordering::Relaxed);
-            probe.wdl()
-        } else {
-            None
-        }
-    }
-
     /// This [`Position`]'s [`Dtz`].
     #[inline(always)]
     pub fn dtz(&self, pos: &Position) -> Option<Dtz> {
         if self.max_pieces() >= pos.occupied().count() as usize {
-            let probe = self.tablebase.probe(pos)?;
+            let dtz = self.tablebase.probe_dtz(pos)?;
             self.hits.fetch_add(1, Ordering::Relaxed);
-            probe.dtz()
+            Some(dtz)
+        } else {
+            None
+        }
+    }
+
+    /// This [`Position`]'s [`Wdl`] if immediately following a zeroing move.
+    #[inline(always)]
+    pub fn wdl_after_zeroing(&self, pos: &Position) -> Option<Wdl> {
+        if pos.halfmove() == 0 && self.max_pieces() >= pos.occupied().count() as usize {
+            let wdl = self.tablebase.probe_wdl(pos)?;
+            self.hits.fetch_add(1, Ordering::Relaxed);
+            Some(wdl)
         } else {
             None
         }

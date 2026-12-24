@@ -1,6 +1,7 @@
 use crate::nnue::{Evaluator, Nnue, Score, Value};
 use crate::search::{ControlFlow::*, *};
-use crate::{chess::*, params::Params, simd::*, syzygy::Syzygy, util::*};
+use crate::syzygy::{Syzygy, Wdl};
+use crate::{chess::*, params::Params, simd::*, util::*};
 use bytemuck::{Zeroable, fill_zeroes, zeroed};
 use derive_more::with_trait::{Debug, Deref, DerefMut, Display, Error};
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
@@ -1499,25 +1500,57 @@ impl<'e, 'p> Search<'e, 'p> {
         }
     }
 
+    /// Returns lower and upper WDL bounds accounting for halfmove clock.
+    fn wdl_bounds(&self, pos: &Position) -> Option<(Wdl, Wdl)> {
+        let dtz = self.engine.shared.syzygy.dtz(pos)?;
+        let wdl = Wdl::from(dtz);
+        let draw = match wdl {
+            Wdl::Win => Wdl::CursedWin,
+            Wdl::Loss => Wdl::BlessedLoss,
+            wdl => wdl,
+        };
+
+        let plies = 100 - dtz.get().abs();
+        match pos.halfmove().cast::<i16>().cmp(&plies) {
+            Ordering::Less => Some((wdl, wdl)),
+            Ordering::Greater => Some((draw, draw)),
+            Ordering::Equal => Some((wdl.min(draw), wdl.max(draw))),
+        }
+    }
+
     /// Moves to search.
     #[inline(always)]
     fn moves_to_search(&self) -> Moves {
         let mut moves = Moves::default();
         self.pos.moves_into(Bitboard::full(), &mut moves);
-        if let Some(dtz) = self.engine.shared.syzygy.dtz(self.pos) {
-            moves.retain(|m| {
-                let mut next = **self.pos;
-                next.play(*m);
-
-                if dtz > 0 && next.is_checkmate() {
-                    true // handles special case of mate near the 50th move horizon
-                } else if let Some(wdl) = self.engine.shared.syzygy.wdl(&next) {
-                    -wdl >= dtz.into()
-                } else {
-                    true // safety net for runtime errors
-                }
-            });
+        self.engine.shared.syzygy.reset_hits();
+        if moves.is_empty() {
+            return moves;
         }
+
+        let mut bounds = StaticSeq::<_, 255>::new();
+        let mut guaranteed = Wdl::Loss;
+        for m in &moves {
+            let mut next = **self.pos;
+            next.play(*m);
+            let (lower, upper) = if next.is_checkmate() {
+                (Wdl::Win, Wdl::Win)
+            } else if let Some((lower, upper)) = self.wdl_bounds(&next) {
+                (-upper, -lower)
+            } else {
+                (Wdl::Loss, Wdl::Win)
+            };
+
+            guaranteed = guaranteed.max(lower);
+            bounds.push(upper);
+        }
+
+        let mut index = 0;
+        moves.retain(|_| {
+            let keep = bounds[index] >= guaranteed;
+            index += 1;
+            keep
+        });
 
         moves
     }
@@ -1580,7 +1613,6 @@ impl Stream for Search<'_, '_> {
             let (tx, rx) = unbounded();
             search.channel = Some(rx);
 
-            search.engine.shared.syzygy.reset_hits();
             let pos: &Evaluator = unsafe { &*(&raw const *search.pos) };
             let ctrl: &GlobalControl = unsafe { &*(&raw const search.ctrl) };
             let executor: &mut Executor = unsafe { &mut *(&raw mut search.engine.executor) };

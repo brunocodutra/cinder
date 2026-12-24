@@ -322,7 +322,6 @@ params! {
     lmr_counter: [-1.0829387],
     lmr_followup: [-0.5],
     lmr_extension: [-0.7596345],
-    lmr_threshold: [0.38200438],
     move_rating_is_killer: [51.01637],
     move_rating_gives_check: [57.107807],
     move_rating_butterfly_history: [108.0759],

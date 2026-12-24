@@ -1149,8 +1149,7 @@ impl<'a> Searcher<'a> {
             }
 
             let mut lmr = Self::lmr(depth, index);
-            let lmr_depth = (depth - lmr).max(0.0);
-
+            let lmr_depth = depth.sub(lmr).max(0.0);
             if !is_check && !gives_check && !tail.is_losing() {
                 if depth < *Params::futility_depth_limit(0) {
                     let futility = convolve([
@@ -1210,13 +1209,16 @@ impl<'a> Searcher<'a> {
                 tail >= alpha,
             ]);
 
-            let next_depth = (depth - 1.0).max(0.0);
-            let lmr = Params::lmr_extension(0).max(lmr).min(next_depth);
-            let mut pv = -next.nw(next_depth - lmr, -alpha, true)?.truncate();
-
-            if pv > alpha && lmr > *Params::lmr_threshold(0) {
-                pv = -next.nw(next_depth, -alpha, !is_cut)?.truncate();
-            }
+            let lmr = Params::lmr_extension(0).max(lmr);
+            let next_depth = depth.sub(1.0).max(0.0);
+            let mut pv = if next_depth - lmr < 1.0 && next_depth < 1.0 {
+                -next.qnw(-alpha, !is_cut)?.truncate()
+            } else {
+                match -next.nw(next_depth - lmr, -alpha, true)? {
+                    pv if pv <= alpha || lmr <= 0.0 => pv.truncate(),
+                    _ => -next.nw(next_depth, -alpha, !is_cut)?.truncate(),
+                }
+            };
 
             if pv > alpha && pv < beta {
                 pv = -next.ab::<IS_PV, _>(next_depth, -beta..-alpha, false)?;
@@ -1319,13 +1321,16 @@ impl<'a> Searcher<'a> {
                 tail >= alpha,
             ]);
 
-            let next_depth = (depth - 1.0).max(0.0);
-            let lmr = lmr.max(0.0).min(next_depth);
-            let mut pv = -next.nw(next_depth - lmr, -alpha, true)?.truncate();
-
-            if pv > alpha && lmr > *Params::lmr_threshold(0) {
-                pv = -next.nw(next_depth, -alpha, true)?.truncate();
-            }
+            let lmr = lmr.max(0.0);
+            let next_depth = depth.sub(1.0).max(0.0);
+            let mut pv = if next_depth - lmr < 1.0 && next_depth < 1.0 {
+                -next.qnw(-alpha, true)?.truncate()
+            } else {
+                match -next.nw(next_depth - lmr, -alpha, true)? {
+                    pv if pv <= alpha || lmr <= 0.0 => pv.truncate(),
+                    _ => -next.nw(next_depth, -alpha, true)?.truncate(),
+                }
+            };
 
             if pv > alpha && pv < beta {
                 pv = -next.ab::<true, _>(next_depth, -beta..-alpha, false)?;

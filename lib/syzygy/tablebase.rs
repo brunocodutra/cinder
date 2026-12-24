@@ -1,7 +1,6 @@
-use crate::chess::{Castles, Move, Moves, Piece, Position, Role};
+use crate::chess::{Castles, Piece, Position};
 use crate::syzygy::{Dtz, DtzTable, Material, NormalizedMaterial, TableDescriptor, Wdl, WdlTable};
 use crate::util::{Int, Num};
-use bytemuck::zeroed;
 use rustc_hash::FxBuildHasher;
 use std::collections::{HashMap, hash_map::Entry};
 use std::{ffi::OsStr, io, iter::repeat_n, path::Path, str::FromStr};
@@ -15,6 +14,15 @@ pub struct Tablebase {
     max_pieces: usize,
     wdl: HashMap<NormalizedMaterial, WdlTable, FxBuildHasher>,
     dtz: HashMap<NormalizedMaterial, DtzTable, FxBuildHasher>,
+}
+
+/// WDL value corrected for zeroing moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DtzWdl {
+    /// The best move is a zeroing capture or pawn move.
+    Zeroing(Wdl),
+    /// The best move may not be zeroing.
+    MaybeNotZeroing(Wdl),
 }
 
 impl Tablebase {
@@ -61,86 +69,131 @@ impl Tablebase {
         self.max_pieces
     }
 
-    /// Probes the tablebase for [`Wdl`] and `[Dtz]` values.
-    ///
-    /// There are two complications:
-    ///
-    /// 1. Resolving en passant captures.
-    /// 2. When a position has a capture that achieves a particular result
-    ///    (e.g., there is a winning capture), then the position itself
-    ///    should have at least that value (e.g., it is winning). In this
-    ///    case the table can store an arbitrary lower value, whichever is
-    ///    best for compression.
-    ///
-    ///    If the best move is zeroing, then we need remember this to avoid
-    ///    probing the DTZ tables.
-    pub fn probe<'a>(&'a self, pos: &'a Position) -> Option<ProbeResult<'a>> {
-        if pos.castles() != Castles::none() {
-            return None;
-        }
-
-        let mut moves = pos.moves();
-        let captures = moves.iter_mut().partition_in_place(|m| m.is_capture());
-
-        // Track best values for en passant and regular captures separately.
-        let mut best_ep = Wdl::Loss;
-        let mut best_capture = Wdl::Loss;
-        let mut all_are_en_passant = None;
-        for m in moves.iter().copied().take(captures) {
-            let is_pawn = pos.pawns(pos.turn()).test(m.whence().cast());
-            let is_en_passant = pos.en_passant() == Some(m.whither()) && is_pawn;
-            all_are_en_passant = Some(all_are_en_passant.unwrap_or(true) && is_en_passant);
-
-            let mut next = *pos;
-            next.play(m);
-
-            match -self.probe_ab(&next, Wdl::Loss, -best_capture)? {
-                v if is_en_passant => best_ep = v.max(best_ep),
-                v => best_capture = v.max(best_capture),
-            }
-
-            // Early exit if we found a winning capture.
-            if best_ep.max(best_capture) == Wdl::Win {
-                break;
-            }
-        }
-
-        let notcap = moves.into_iter().skip(captures).collect();
-
-        if best_ep.max(best_capture) == Wdl::Win {
-            return Some(ProbeResult::zeroing(self, pos, notcap, Wdl::Win));
-        }
-
-        // max(v, best_capture) is the true WDL value of the position,
-        // if it has no ep rights.
-        let v = self.get_wdl(pos)?;
-
-        // Play the best en passant move if it is strictly better,
-        // or if the position would otherwise be stalemate
-        if best_ep > v.max(best_capture) || (all_are_en_passant == Some(true) && v == Wdl::Draw) {
-            return Some(ProbeResult::zeroing(self, pos, notcap, best_ep));
-        }
-
-        best_capture = best_ep.max(best_capture);
-        if best_capture >= v && best_capture > Wdl::Draw {
-            Some(ProbeResult::zeroing(self, pos, notcap, best_capture))
+    /// Probes the WDL tablebase for the true WDL of this position.
+    pub fn probe_wdl(&self, pos: &Position) -> Option<Wdl> {
+        if pos.castles() == Castles::none() {
+            self.search_wdl(pos)
         } else {
-            let wdl = v.max(best_capture);
-            Some(ProbeResult::maybe_not_zeroing(self, pos, notcap, wdl))
+            None
         }
     }
 
-    fn probe_ab(&self, pos: &Position, mut alpha: Wdl, beta: Wdl) -> Option<Wdl> {
-        for m in pos.noisy().into_iter().filter(|m| m.is_capture()) {
+    /// Probes the DTZ tablebase for the true DTZ of this position.
+    pub fn probe_dtz(&self, pos: &Position) -> Option<Dtz> {
+        if pos.castles() == Castles::none() {
+            self.search_dtz(pos)
+        } else {
+            None
+        }
+    }
+
+    fn search_wdl(&self, pos: &Position) -> Option<Wdl> {
+        let moves = pos.moves();
+
+        let mut captures = 0;
+        let mut best = Wdl::Loss;
+        for m in moves.iter().filter(|m| m.is_capture()) {
+            captures += 1;
             let mut next = *pos;
-            next.play(m);
-            alpha = alpha.max(-self.probe_ab(&next, -beta, -alpha)?);
-            if alpha >= beta {
-                return Some(alpha);
+            next.play(*m);
+            let value = -self.search_wdl(&next)?;
+            if value > best {
+                best = value;
+                if value >= Wdl::Win {
+                    return Some(Wdl::Win);
+                }
             }
         }
 
-        Some(self.get_wdl(pos)?.max(alpha))
+        if captures == 0 || captures < moves.len() {
+            Some(self.get_wdl(pos)?.max(best))
+        } else {
+            Some(best)
+        }
+    }
+
+    fn search_dtz_wdl(&self, pos: &Position, material: Material) -> Option<DtzWdl> {
+        let moves = pos.moves();
+
+        let mut zeroing = 0;
+        let mut best = Wdl::Loss;
+        for m in moves.iter().filter(|m| pos.is_zeroing(**m)) {
+            zeroing += 1;
+            let mut next = *pos;
+            next.play(*m);
+            match -self.search_wdl(&next)? {
+                Wdl::Win => return Some(DtzWdl::Zeroing(Wdl::Win)),
+                value => best = best.max(value),
+            }
+        }
+
+        let are_all_zeroing = zeroing > 0 && zeroing == moves.len();
+        let value = if !are_all_zeroing {
+            self.get_wdl_with_material(pos, material)?
+        } else {
+            best
+        };
+
+        if best < value {
+            Some(DtzWdl::MaybeNotZeroing(value))
+        } else if best > Wdl::Draw || are_all_zeroing {
+            Some(DtzWdl::Zeroing(best))
+        } else {
+            Some(DtzWdl::MaybeNotZeroing(best))
+        }
+    }
+
+    fn search_dtz(&self, pos: &Position) -> Option<Dtz> {
+        let material: Material = Piece::iter()
+            .flat_map(|p| repeat_n(p, pos.by_piece(p).count().cast()))
+            .collect();
+
+        use DtzWdl::*;
+        let wdl = match self.search_dtz_wdl(pos, material)? {
+            Zeroing(Wdl::Draw) | MaybeNotZeroing(Wdl::Draw) => return Some(Dtz::new(0)),
+            Zeroing(wdl) => return Some(Dtz::from(wdl)),
+            MaybeNotZeroing(wdl) => wdl,
+        };
+
+        let table = self.dtz.get(&material.normalize())?;
+        if let Some(plies) = table.probe(pos, material, wdl) {
+            return Some(Dtz::from(wdl).stretch(plies));
+        }
+
+        // DTZ tables store one side to move; search one ply otherwise.
+        let mut best: Option<Dtz> = None;
+        for m in pos.moves().iter().copied() {
+            let is_zeroing = pos.is_zeroing(m);
+
+            let mut next = *pos;
+            next.play(m);
+
+            let mut dtz = if is_zeroing {
+                -Dtz::from(self.search_wdl(&next)?)
+            } else {
+                -self.search_dtz(&next)?
+            };
+
+            if dtz == Dtz::new(1) && next.is_checkmate() {
+                best = Some(Dtz::new(1));
+            }
+
+            if !is_zeroing {
+                dtz = dtz.stretch(1);
+            }
+
+            let keeps_wdl = match wdl {
+                Wdl::Win | Wdl::CursedWin => dtz > 0,
+                Wdl::Loss | Wdl::BlessedLoss => dtz < 0,
+                Wdl::Draw => false,
+            };
+
+            if keeps_wdl {
+                best = Some(best.map_or(dtz, |current| current.min(dtz)));
+            }
+        }
+
+        best.or_else(|| Some(Dtz::new(-1)))
     }
 
     fn get_wdl(&self, pos: &Position) -> Option<Wdl> {
@@ -151,120 +204,16 @@ impl Tablebase {
                 .flat_map(|p| repeat_n(p, pos.by_piece(p).count().cast()))
                 .collect();
 
-            let key = material.normalize();
-            Some(self.wdl.get(&key)?.probe(pos, material))
+            self.get_wdl_with_material(pos, material)
         }
     }
 
-    fn get_dtz(&self, pos: &Position, wdl: Wdl) -> Option<Dtz> {
-        let material: Material = Piece::iter()
-            .flat_map(|p| repeat_n(p, pos.by_piece(p).count().cast()))
-            .collect();
-
-        let key = material.normalize();
-        let plies = self.dtz.get(&key)?.probe(pos, material, wdl)?;
-        Some(Dtz::from(wdl).stretch(plies))
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum ProbeResultKind {
-    /// The best move is zeroing.
-    Zeroing,
-    /// The best move may not be zeroing.
-    MaybeNotZeroing,
-}
-
-/// Information about a [`Position`]'s [`Wdl`] and [`Dtz`].
-#[derive(Debug)]
-pub struct ProbeResult<'a> {
-    kind: ProbeResultKind,
-    tb: &'a Tablebase,
-    pos: &'a Position,
-    notcap: Moves,
-    wdl: Wdl,
-}
-
-impl<'a> ProbeResult<'a> {
-    fn zeroing(tb: &'a Tablebase, pos: &'a Position, notcap: Moves, wdl: Wdl) -> Self {
-        Self {
-            kind: ProbeResultKind::Zeroing,
-            tb,
-            pos,
-            notcap,
-            wdl,
-        }
-    }
-
-    fn maybe_not_zeroing(tb: &'a Tablebase, pos: &'a Position, notcap: Moves, wdl: Wdl) -> Self {
-        Self {
-            kind: ProbeResultKind::MaybeNotZeroing,
-            tb,
-            pos,
-            notcap,
-            wdl,
-        }
-    }
-
-    /// The [`Wdl`] if [`Position::halfmoves`] were zero.
-    pub fn wdl_after_zeroing(self) -> Wdl {
-        self.wdl
-    }
-
-    /// The true [`Wdl`] of the [`Position`].
-    pub fn wdl(self) -> Option<Wdl> {
-        match self.pos.halfmove().get() {
-            n @ 1.. => Some(self.dtz()?.stretch(n as u16).into()),
-            _ => Some(self.wdl),
-        }
-    }
-
-    /// The [`Dtz`] of the [`Position`].
-    pub fn dtz(mut self) -> Option<Dtz> {
-        if self.kind == ProbeResultKind::Zeroing || self.wdl == Wdl::Draw {
-            return Some(self.wdl.into());
-        }
-
-        let is_pawn_push = |m: &Move| self.pos[m.whence()].role() == Some(Role::Pawn);
-        let pushes = self.notcap.iter_mut().partition_in_place(is_pawn_push);
-
-        // If winning, check for a winning pawn move.
-        if self.wdl > Wdl::Draw {
-            for m in self.notcap.iter().copied().take(pushes) {
-                let mut next = *self.pos;
-                next.play(m);
-                if -self.tb.probe(&next)?.wdl_after_zeroing() == self.wdl {
-                    return Some(self.wdl.into());
-                }
-            }
-        }
-
-        // Probe the DTZ table for a value, if available.
-        let mut best = if let Some(dtz) = self.tb.get_dtz(self.pos, self.wdl) {
-            return Some(dtz);
-        } else if self.wdl < Wdl::CursedWin {
-            Some(self.wdl.into())
+    fn get_wdl_with_material(&self, pos: &Position, material: Material) -> Option<Wdl> {
+        if pos.occupied().count() == 2 {
+            Some(Wdl::Draw)
         } else {
-            None
-        };
-
-        // Otherwise, do a 1-ply search to find the best DTZ.
-        for m in self.notcap.into_iter().skip(pushes) {
-            let mut next = *self.pos;
-            next.play(m);
-            let v = -self.tb.probe(&next)?.dtz()?;
-            if v == Dtz::new(1) && next.is_checkmate() {
-                best = Some(Dtz::new(1));
-            } else if v.cmp(&zeroed()) == self.wdl.cmp(&zeroed()) {
-                let v = v.stretch(1);
-                best = match best {
-                    Some(best) => Some(v.min(best)),
-                    None => Some(v),
-                };
-            }
+            Some(self.wdl.get(&material.normalize())?.probe(pos, material))
         }
-
-        best
     }
 }
 

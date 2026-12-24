@@ -238,7 +238,6 @@
     const_try,
     derive_const,
     gen_blocks,
-    iter_partition_in_place,
     maybe_uninit_uninit_array_transpose,
     negative_impls,
     portable_simd,

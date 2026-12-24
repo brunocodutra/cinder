@@ -48,12 +48,6 @@ impl Material {
     }
 
     #[inline(always)]
-    pub fn min_like_man(self) -> usize {
-        let repeated = self.0.iter().flatten().filter(|c| **c > 1);
-        repeated.copied().min().unwrap_or(0).into()
-    }
-
-    #[inline(always)]
     pub fn normalize(self) -> NormalizedMaterial {
         NormalizedMaterial(self.perspective(Color::from(self.0[0] < self.0[1])))
     }

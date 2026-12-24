@@ -686,7 +686,7 @@ impl<'a> Searcher<'a> {
         }
 
         let (mut alpha, beta) = self.mdp(bounds);
-        if self.stack.pos.has_upcoming_repetition() {
+        if alpha < Score::drawn() && self.stack.pos.has_upcoming_repetition() {
             alpha = alpha.max(Score::drawn());
         }
 
@@ -823,7 +823,7 @@ impl<'a> Searcher<'a> {
         }
 
         let (mut alpha, beta) = self.mdp(bounds);
-        if self.stack.pos.has_upcoming_repetition() {
+        if alpha < Score::drawn() && self.stack.pos.has_upcoming_repetition() {
             alpha = alpha.max(Score::drawn());
         }
 

@@ -1584,16 +1584,13 @@ impl Stream for Search<'_, '_> {
                 unsafe { &*(&raw mut *search.engine.local as *const _) };
 
             let moves = search.moves_to_search();
-            if matches!((moves.len(), ctrl.has_clock()), (0, _) | (1, true)) {
-                let pv = if let Some(m) = moves.iter().next() {
-                    Pv::new(Score::drawn(), Line::singular(*m))
-                } else if pos.is_check() {
-                    Pv::empty(Score::mated(zeroed()))
+            if moves.is_empty() {
+                search.result = if pos.is_check() {
+                    Pv::empty(Score::mated(zeroed())).into()
                 } else {
-                    Pv::empty(Score::drawn())
+                    Pv::empty(Score::drawn()).into()
                 };
 
-                search.result = pv.into();
                 return Poll::Ready(Some(search.result));
             }
 

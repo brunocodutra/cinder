@@ -62,12 +62,6 @@ impl GlobalControl {
         }
     }
 
-    /// Whether the search time is constrained by a game clock.
-    #[inline(always)]
-    pub fn has_clock(&self) -> bool {
-        self.target_time.is_finite()
-    }
-
     /// The time elapsed so far.
     #[inline(always)]
     pub fn elapsed(&self) -> Duration {
